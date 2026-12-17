@@ -23,8 +23,9 @@ export const FOCAL_LENGTHS = Object.freeze([24, 35, 50, 85, 135]);
 export const BASE_FOCAL_MM = 26;
 
 export const DIGITAL_ZOOM_MIN = 1.0;
-export const DIGITAL_ZOOM_MAX = 5.0;
-export const DIGITAL_ZOOM_PRESETS = Object.freeze([1, 2, 5]);
+export const DIGITAL_ZOOM_MAX = 4.0;
+export const DIGITAL_ZOOM_STEP = 0.5;
+export const DIGITAL_ZOOM_PRESETS = Object.freeze([1, 2, 4]);
 
 export const THRESHOLDS = Object.freeze({
   headroomMin: 0.05,

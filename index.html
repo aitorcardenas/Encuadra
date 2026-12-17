@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0A1224">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Encuadra">
@@ -13,7 +14,7 @@
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="encuadra-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="encuadra-180.png">
-  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -46,9 +47,12 @@
         <button id="btn-mode-test" type="button" class="btn-ghost-pill">
           Modo prueba (sin cámara)
         </button>
-        <button id="btn-install-pwa" type="button" class="btn-celeste-outline" hidden>
-          Instalar Encuadra
+        <button id="btn-install-pwa" type="button" class="btn-celeste-outline">
+          Añadir a pantalla de inicio
         </button>
+        <p id="install-manual-hint" class="install-manual-hint" hidden>
+          Menú del navegador (⋮ o Compartir) → <strong>Añadir a pantalla de inicio</strong>
+        </p>
       </footer>
     </div>
   </main>
@@ -130,9 +134,9 @@
           <div class="lens-zoom-row">
             <div id="lens-selector" class="lens-selector" role="group" aria-label="Selector de lente"></div>
             <div class="zoom-stepper" role="group" aria-label="Control de zoom">
-              <button id="btn-zoom-out" type="button" class="zoom-step-btn" aria-label="Alejar zoom">−</button>
+              <button id="btn-zoom-out" type="button" class="zoom-step-btn" aria-label="Alejar zoom">− Zoom</button>
               <span id="zoom-readout" class="zoom-readout">1x</span>
-              <button id="btn-zoom-in" type="button" class="zoom-step-btn" aria-label="Acercar zoom">+</button>
+              <button id="btn-zoom-in" type="button" class="zoom-step-btn" aria-label="Acercar zoom">+ Zoom</button>
             </div>
           </div>
         </div>

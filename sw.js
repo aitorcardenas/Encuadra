@@ -1,9 +1,9 @@
-const CACHE_VERSION = 'encuadra-v3';
+const CACHE_VERSION = 'encuadra-v4';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './manifest.webmanifest',
+  './manifest.json',
   './favicon.ico',
   './encuadra-32.png',
   './encuadra-180.png',

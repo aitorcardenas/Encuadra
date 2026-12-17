@@ -7,6 +7,7 @@ import {
   DIGITAL_ZOOM_MAX,
   DIGITAL_ZOOM_MIN,
   DIGITAL_ZOOM_PRESETS,
+  DIGITAL_ZOOM_STEP,
   FOCAL_LENGTHS,
   SAMPLE_IMAGES,
 } from './config.js';
@@ -85,6 +86,7 @@ const els = {
   btnModePro: document.getElementById('btn-mode-pro'),
   btnModeTest: document.getElementById('btn-mode-test'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
+  installManualHint: document.getElementById('install-manual-hint'),
 
   cameraStage: document.getElementById('camera-stage'),
   cameraVideo: document.getElementById('camera-video'),
@@ -466,14 +468,14 @@ function inspectTrackZoom(track) {
       Number.isFinite(caps.zoom.min) &&
       Number.isFinite(caps.zoom.max) &&
       caps.zoom.min >= 0.5 &&
-      caps.zoom.min <= 2.0 &&
-      caps.zoom.max > caps.zoom.min + 0.1 &&
+      caps.zoom.min <= 1.2 &&
+      caps.zoom.max >= 1.5 &&
       caps.zoom.max <= 30
     ) {
       state.zoomMode = 'optical';
-      state.zoomMin = Math.max(0.5, caps.zoom.min);
-      state.zoomMax = Math.min(10, caps.zoom.max);
-      state.zoomStep = caps.zoom.step || 0.1;
+      state.zoomMin = Math.max(DIGITAL_ZOOM_MIN, caps.zoom.min);
+      state.zoomMax = Math.min(DIGITAL_ZOOM_MAX, caps.zoom.max);
+      state.zoomStep = DIGITAL_ZOOM_STEP;
       return;
     }
   } catch (_err) {
@@ -483,14 +485,14 @@ function inspectTrackZoom(track) {
   state.zoomMode = 'digital';
   state.zoomMin = DIGITAL_ZOOM_MIN;
   state.zoomMax = DIGITAL_ZOOM_MAX;
-  state.zoomStep = 0.1;
+  state.zoomStep = DIGITAL_ZOOM_STEP;
 }
 
 function fallbackToDigitalZoom(targetZoom) {
   state.zoomMode = 'digital';
   state.zoomMin = DIGITAL_ZOOM_MIN;
   state.zoomMax = DIGITAL_ZOOM_MAX;
-  state.zoomStep = 0.1;
+  state.zoomStep = DIGITAL_ZOOM_STEP;
   state.zoom = Math.round(clamp(targetZoom, DIGITAL_ZOOM_MIN, DIGITAL_ZOOM_MAX) * 100) / 100;
   els.cameraVideo.style.setProperty('--video-scale', String(state.zoom));
   updateLensZoomHud();
@@ -560,8 +562,8 @@ function setZoom(targetZoom, persist = true) {
 }
 
 function stepZoom(deltaSign) {
-  const step = Math.max(state.zoomStep || 0.1, state.zoom < 2 ? 0.25 : 0.5);
-  setZoom(state.zoom + deltaSign * step, true);
+  const next = Math.round((state.zoom + deltaSign * DIGITAL_ZOOM_STEP) * 2) / 2;
+  setZoom(next, true);
 }
 
 function stopCameraTracksOnly() {
@@ -726,14 +728,8 @@ async function startCameraStream(options = {}) {
     }
 
     inspectTrackZoom(activeTrack);
-    const lensKey = getCurrentLensKey();
-    const savedZoom =
-      state.cameraPrefs.zoomByLens?.[lensKey] ??
-      state.cameraPrefs.zoomByLens?.[state.activeLens?.role] ??
-      state.cameraPrefs.zoom ??
-      1.0;
-
-    setZoom(savedZoom, true);
+    // Always start camera at 1x, never zoomed in / at max zoom
+    setZoom(1.0, false);
     syncCalibrationInputs();
     renderLensControls();
     updateLensZoomHud();
@@ -1208,18 +1204,34 @@ function registerEvents() {
     }
   });
 
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.navigator.standalone === true;
+  if (isStandalone) {
+    els.btnInstallPwa.hidden = true;
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
     els.btnInstallPwa.hidden = false;
+    els.installManualHint.hidden = true;
   });
 
   els.btnInstallPwa.addEventListener('click', async () => {
-    if (!state.deferredInstallPrompt) return;
-    state.deferredInstallPrompt.prompt();
-    await state.deferredInstallPrompt.userChoice;
-    state.deferredInstallPrompt = null;
-    els.btnInstallPwa.hidden = true;
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      els.installManualHint.hidden = true;
+      return;
+    }
+
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    els.installManualHint.innerHTML = isIos
+      ? 'Pulsa <strong>Compartir (□↑)</strong> → <strong>Añadir a pantalla de inicio</strong>'
+      : 'Abre el <strong>menú del navegador (⋮)</strong> → <strong>Añadir a pantalla de inicio</strong>';
+    els.installManualHint.hidden = !els.installManualHint.hidden;
   });
 
   setupPinchZoom();
