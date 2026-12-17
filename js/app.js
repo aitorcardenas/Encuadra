@@ -465,7 +465,10 @@ function inspectTrackZoom(track) {
       caps?.zoom &&
       Number.isFinite(caps.zoom.min) &&
       Number.isFinite(caps.zoom.max) &&
-      caps.zoom.max > caps.zoom.min
+      caps.zoom.min >= 0.5 &&
+      caps.zoom.min <= 2.0 &&
+      caps.zoom.max > caps.zoom.min + 0.1 &&
+      caps.zoom.max <= 30
     ) {
       state.zoomMode = 'optical';
       state.zoomMin = Math.max(0.5, caps.zoom.min);
@@ -483,18 +486,50 @@ function inspectTrackZoom(track) {
   state.zoomStep = 0.1;
 }
 
+function fallbackToDigitalZoom(targetZoom) {
+  state.zoomMode = 'digital';
+  state.zoomMin = DIGITAL_ZOOM_MIN;
+  state.zoomMax = DIGITAL_ZOOM_MAX;
+  state.zoomStep = 0.1;
+  state.zoom = Math.round(clamp(targetZoom, DIGITAL_ZOOM_MIN, DIGITAL_ZOOM_MAX) * 100) / 100;
+  els.cameraVideo.style.setProperty('--video-scale', String(state.zoom));
+  updateLensZoomHud();
+  renderLensControls();
+  persistCameraPrefs();
+}
+
 async function applyHardwareZoomConstraint(track, value) {
-  try {
-    await track.applyConstraints({ advanced: [{ zoom: value }] });
-    return true;
-  } catch (_err1) {
+  const tryConstraint = async (constraint) => {
     try {
-      await track.applyConstraints({ zoom: value });
+      await track.applyConstraints(constraint);
       return true;
-    } catch (_err2) {
+    } catch (_err) {
       return false;
     }
+  };
+
+  let applied = await tryConstraint({ advanced: [{ zoom: value }] });
+  if (!applied) {
+    applied = await tryConstraint({ zoom: value });
   }
+  if (!applied) return false;
+
+  // Verify hardware zoom actually moved (iOS Safari / some Android drivers resolve without zooming)
+  if (typeof track.getSettings === 'function' && value >= 1.25) {
+    await new Promise((r) => setTimeout(r, 90));
+    const currentZoom = track.getSettings()?.zoom;
+    if (typeof currentZoom === 'number' && currentZoom <= 1.08) {
+      // Retry once with direct top-level zoom constraint before falling back to digital
+      await tryConstraint({ zoom: value });
+      await new Promise((r) => setTimeout(r, 90));
+      const retryZoom = track.getSettings()?.zoom;
+      if (typeof retryZoom === 'number' && retryZoom <= 1.08) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 function setZoom(targetZoom, persist = true) {
@@ -509,13 +544,7 @@ function setZoom(targetZoom, persist = true) {
       state.lastOpticalApplyMs = now;
       applyHardwareZoomConstraint(track, clamped).then((ok) => {
         if (!ok && state.zoomMode === 'optical') {
-          state.zoomMode = 'digital';
-          state.zoomMin = DIGITAL_ZOOM_MIN;
-          state.zoomMax = DIGITAL_ZOOM_MAX;
-          state.zoom = clamp(clamped, DIGITAL_ZOOM_MIN, DIGITAL_ZOOM_MAX);
-          els.cameraVideo.style.setProperty('--video-scale', String(state.zoom));
-          updateLensZoomHud();
-          renderLensControls();
+          fallbackToDigitalZoom(clamped);
         }
       });
     }
@@ -1046,6 +1075,19 @@ function setupPinchZoom() {
 
   els.cameraStage.addEventListener('touchend', endPinch, { passive: true });
   els.cameraStage.addEventListener('touchcancel', endPinch, { passive: true });
+
+  // Prevent Safari iOS native page pinch gesture inside camera stage
+  for (const evtName of ['gesturestart', 'gesturechange']) {
+    els.cameraStage.addEventListener(
+      evtName,
+      (e) => {
+        if (state.screen === 'camera' && !isInteractiveTarget(e.target)) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+  }
 }
 
 function registerEvents() {
