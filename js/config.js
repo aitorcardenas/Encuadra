@@ -11,12 +11,12 @@ export const ANALYSIS_WIDTH = 160;
 export const ANALYSIS_INTERVAL_MS = 130; // ~7.7 Hz (within 5-10 FPS)
 
 export const WEIGHTS = Object.freeze({
-  position: 3.0,
-  headroom: 1.5,
-  size: 1.5,
+  composition: 2.5,
+  borders: 1.5,
   light: 2.0,
-  horizon: 1.0,
-  sharpness: 1.0,
+  lines: 1.0,
+  horizon: 1.5,
+  sharpness: 1.5,
 });
 
 export const FOCAL_LENGTHS = Object.freeze([24, 35, 50, 85, 135]);

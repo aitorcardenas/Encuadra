@@ -20,28 +20,43 @@ export function getScoreColor(score) {
   return 'green';
 }
 
-export function computeTargetGhostBox(face, aspectRatio = 0.75) {
-  const targetCx = face.cx <= 0.5 ? 1 / 3 : 2 / 3;
-  const targetWidth = clamp(face.w, 0.18, 0.32);
-  const targetHeight = clamp(targetWidth * aspectRatio, 0.12, 0.45);
+export function computeTargetGhostBox(subject, aspectRatio = 0.75, subjectKind = 'scene') {
+  const targetCx = subject.cx <= 0.5 ? 1 / 3 : 2 / 3;
 
-  let targetCy = 1 / 3;
-  let targetY = targetCy - targetHeight / 2;
+  if (subjectKind === 'face') {
+    const targetWidth = clamp(subject.w, 0.18, 0.32);
+    const targetHeight = clamp(targetWidth * aspectRatio, 0.12, 0.45);
+    let targetCy = 1 / 3;
+    let targetY = targetCy - targetHeight / 2;
 
-  // Keep estimated top of head (0.30 * h above face box) inside [0.06, 0.14]
-  let estimatedHeadTop = targetY - 0.30 * targetHeight;
-  if (estimatedHeadTop < 0.06) {
-    targetY += 0.06 - estimatedHeadTop;
-    targetCy = targetY + targetHeight / 2;
-  } else if (estimatedHeadTop > 0.14) {
-    const shift = Math.min(estimatedHeadTop - 0.14, 0.08);
-    targetY -= shift;
-    targetCy = targetY + targetHeight / 2;
+    const estimatedHeadTop = targetY - 0.30 * targetHeight;
+    if (estimatedHeadTop < 0.06) {
+      targetY += 0.06 - estimatedHeadTop;
+      targetCy = targetY + targetHeight / 2;
+    } else if (estimatedHeadTop > 0.14) {
+      const shift = Math.min(estimatedHeadTop - 0.14, 0.08);
+      targetY -= shift;
+      targetCy = targetY + targetHeight / 2;
+    }
+
+    return {
+      x: clamp(targetCx - targetWidth / 2, 0.04, 0.96 - targetWidth),
+      y: clamp(targetY, 0.04, 0.96 - targetHeight),
+      w: targetWidth,
+      h: targetHeight,
+      cx: targetCx,
+      cy: targetCy,
+    };
   }
 
+  // General scene / object: aim for nearest power point with clean margin
+  const targetCy = subject.cy <= 0.5 ? 1 / 3 : 2 / 3;
+  const targetWidth = clamp(subject.w, 0.22, 0.46);
+  const targetHeight = clamp(subject.h, 0.20, 0.46);
+
   return {
-    x: clamp(targetCx - targetWidth / 2, 0.02, 0.98 - targetWidth),
-    y: clamp(targetY, 0.04, 0.96 - targetHeight),
+    x: clamp(targetCx - targetWidth / 2, 0.06, 0.94 - targetWidth),
+    y: clamp(targetCy - targetHeight / 2, 0.06, 0.94 - targetHeight),
     w: targetWidth,
     h: targetHeight,
     cx: targetCx,
@@ -54,15 +69,15 @@ function scoreLight(light) {
   let score = WEIGHTS.light;
 
   if (blownPct > 3) {
-    score -= clamp((blownPct - 3) / 22, 0, 1) * 1.2;
+    score -= clamp((blownPct - 3) / 22, 0, 1) * 1.15;
   }
   if (crushedPct > 5) {
-    score -= clamp((crushedPct - 5) / 30, 0, 1) * 1.0;
+    score -= clamp((crushedPct - 5) / 30, 0, 1) * 0.95;
   }
   if (meanLuma < 45) {
-    score -= clamp((45 - meanLuma) / 35, 0, 1) * 0.6;
+    score -= clamp((45 - meanLuma) / 35, 0, 1) * 0.55;
   } else if (meanLuma > 215) {
-    score -= clamp((meanLuma - 215) / 35, 0, 1) * 0.6;
+    score -= clamp((meanLuma - 215) / 35, 0, 1) * 0.55;
   }
 
   return clamp(score, 0, WEIGHTS.light);
@@ -73,110 +88,191 @@ function scoreSharpness(sharpness) {
   return clamp((v - 25) / (140 - 25), 0, 1) * WEIGHTS.sharpness;
 }
 
-function scoreHorizon(horizonState) {
-  if (!horizonState || horizonState.status !== 'active' || !Number.isFinite(horizonState.tiltDeg)) {
+function scoreLines(lines) {
+  if (!lines || lines.dominantEdgeRatio < 0.015) {
     return {
-      key: 'horizon',
-      label: 'Horizonte',
-      available: false,
-      score: null,
-      max: WEIGHTS.horizon,
-      detail: horizonState?.message || 'Sin sensor de orientación',
+      key: 'lines',
+      label: 'Líneas guía',
+      available: true,
+      score: 0.35 * WEIGHTS.lines,
+      max: WEIGHTS.lines,
+      detail: 'Pocas líneas claras',
     };
   }
 
-  const absTilt = Math.abs(horizonState.tiltDeg);
-  const score =
-    absTilt <= THRESHOLDS.horizonIdealDeg
-      ? WEIGHTS.horizon
-      : clamp(1 - (absTilt - THRESHOLDS.horizonIdealDeg) / 10, 0, 1) * WEIGHTS.horizon;
+  // Reward clear architectural/vertical/horizontal structure + diagonal leading lines
+  const structureScore = clamp(lines.dominantEdgeRatio / 0.12, 0, 1);
+  const leadingBonus = clamp(lines.leadingRatio / 0.38, 0, 1);
+  const combined = clamp(0.55 * structureScore + 0.45 * leadingBonus, 0.2, 1);
+
+  let detail = 'Estructura equilibrada';
+  if (lines.leadingRatio >= 0.25) {
+    detail = `${Math.round(lines.leadingRatio * 100)}% líneas guía`;
+  } else if (lines.verticalCount >= 20) {
+    detail = 'Líneas verticales/horizontales';
+  }
+
+  return {
+    key: 'lines',
+    label: 'Líneas guía',
+    available: true,
+    score: combined * WEIGHTS.lines,
+    max: WEIGHTS.lines,
+    detail,
+  };
+}
+
+function scoreHorizonAndVerticals(horizonState, lines) {
+  const hasSensor =
+    horizonState && horizonState.status === 'active' && Number.isFinite(horizonState.tiltDeg);
+
+  // Measure real line straightness from the image itself
+  const hasVert = lines && Number.isFinite(lines.verticalDevDeg);
+  const hasHoriz = lines && Number.isFinite(lines.horizontalDevDeg);
+
+  let imageTiltDeg = null;
+  if (hasVert && hasHoriz) {
+    imageTiltDeg = 0.65 * lines.verticalDevDeg + 0.35 * lines.horizontalDevDeg;
+  } else if (hasVert) {
+    imageTiltDeg = lines.verticalDevDeg;
+  } else if (hasHoriz) {
+    imageTiltDeg = lines.horizontalDevDeg;
+  }
+
+  if (!hasSensor && imageTiltDeg === null) {
+    return {
+      key: 'horizon',
+      label: 'Horizonte / Vert.',
+      available: false,
+      score: null,
+      max: WEIGHTS.horizon,
+      imageTilted: false,
+      detail: horizonState?.message || 'Sin sensor ni líneas rectas',
+    };
+  }
+
+  let sensorRatio = null;
+  if (hasSensor) {
+    const absTilt = Math.abs(horizonState.tiltDeg);
+    sensorRatio =
+      absTilt <= THRESHOLDS.horizonIdealDeg
+        ? 1.0
+        : clamp(1 - (absTilt - THRESHOLDS.horizonIdealDeg) / 10, 0, 1);
+  }
+
+  let linesRatio = null;
+  if (imageTiltDeg !== null) {
+    linesRatio =
+      imageTiltDeg <= 2.5 ? 1.0 : clamp(1 - (imageTiltDeg - 2.5) / 9, 0, 1);
+  }
+
+  let finalRatio;
+  let detail;
+  if (sensorRatio !== null && linesRatio !== null) {
+    finalRatio = 0.55 * sensorRatio + 0.45 * linesRatio;
+    detail = `Nivel ${Math.abs(horizonState.tiltDeg).toFixed(1)}° · Vert ${imageTiltDeg.toFixed(1)}°`;
+  } else if (sensorRatio !== null) {
+    finalRatio = sensorRatio;
+    detail = `Nivel ${Math.abs(horizonState.tiltDeg).toFixed(1)}°`;
+  } else {
+    finalRatio = linesRatio;
+    detail = `Líneas ${imageTiltDeg.toFixed(1)}°`;
+  }
 
   return {
     key: 'horizon',
-    label: 'Horizonte',
+    label: 'Horizonte / Vert.',
     available: true,
-    score,
+    score: finalRatio * WEIGHTS.horizon,
     max: WEIGHTS.horizon,
-    tiltDeg: horizonState.tiltDeg,
-    detail: `${absTilt.toFixed(1)}°`,
+    imageTilted: imageTiltDeg !== null && imageTiltDeg > 3.5 && (!hasSensor || linesRatio < sensorRatio),
+    detail,
   };
 }
 
 function pickSingleInstruction(parts, context) {
-  const { face, ghost, headTop, isBlurry, isFrontCamera } = context;
+  const { subject, subjectKind, ghost, headTop, isBlurry, isFrontCamera, light, borders } = context;
 
-  // Check largest point loss across measurable dimensions
   const candidates = [];
 
   if (parts.sharpness.available) {
     const loss = parts.sharpness.max - parts.sharpness.score;
-    if (isBlurry || loss > 0.25) {
+    if (isBlurry || loss > 0.3) {
       candidates.push({
         key: 'sharpness',
-        loss: isBlurry ? Math.max(loss, 0.55) : loss,
+        loss: isBlurry ? Math.max(loss, 0.75) : loss,
         text: 'Quédate quieto, imagen borrosa',
-      });
-    }
-  }
-
-  if (parts.position.available) {
-    const loss = parts.position.max - parts.position.score;
-    if (loss > 0.15) {
-      const dx = ghost.cx - face.cx;
-      const dy = ghost.cy - face.cy;
-      let text;
-      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
-        text = dy > 0 ? 'Sube el móvil' : 'Baja el móvil';
-      } else {
-        // Rear camera: subject too far left (dx > 0) -> move camera left to bring subject toward center/thirds
-        // Front camera (mirrored preview): invert left/right cue so it matches physical movement
-        const moveLeft = isFrontCamera ? dx < 0 : dx > 0;
-        text = moveLeft ? 'Muévete a la izquierda' : 'Muévete a la derecha';
-      }
-      candidates.push({ key: 'position', loss, text });
-    }
-  }
-
-  if (parts.size.available) {
-    const loss = parts.size.max - parts.size.score;
-    if (loss > 0.15) {
-      candidates.push({
-        key: 'size',
-        loss,
-        text: face.w < THRESHOLDS.faceWidthMin ? 'Acércate' : 'Aléjate',
-      });
-    }
-  }
-
-  if (parts.headroom.available) {
-    const loss = parts.headroom.max - parts.headroom.score;
-    if (loss > 0.15) {
-      candidates.push({
-        key: 'headroom',
-        loss,
-        text: headTop < THRESHOLDS.headroomMin ? 'Sube el móvil' : 'Baja el móvil',
-      });
-    }
-  }
-
-  if (parts.light.available) {
-    const loss = parts.light.max - parts.light.score;
-    if (loss > 0.2) {
-      candidates.push({
-        key: 'light',
-        loss,
-        text: 'Busca mejor luz',
       });
     }
   }
 
   if (parts.horizon.available) {
     const loss = parts.horizon.max - parts.horizon.score;
-    if (loss > 0.15) {
+    if (loss > 0.2) {
       candidates.push({
         key: 'horizon',
         loss,
-        text: 'Endereza el horizonte',
+        text: parts.horizon.imageTilted ? 'Endereza las verticales' : 'Endereza el horizonte',
+      });
+    }
+  }
+
+  if (parts.light.available) {
+    const loss = parts.light.max - parts.light.score;
+    if (loss > 0.25) {
+      candidates.push({
+        key: 'light',
+        loss,
+        text: light?.direction === 'Contraluz' ? 'Evita el contraluz' : 'Busca mejor luz',
+      });
+    }
+  }
+
+  if (parts.composition.available && subject && ghost) {
+    const loss = parts.composition.max - parts.composition.score;
+    if (loss > 0.22) {
+      const dx = ghost.cx - subject.cx;
+      const dy = ghost.cy - subject.cy;
+      let text;
+      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+        text = dy > 0 ? 'Sube el móvil' : 'Baja el móvil';
+      } else {
+        const moveLeft = isFrontCamera ? dx < 0 : dx > 0;
+        text = moveLeft ? 'Muévete a la izquierda' : 'Muévete a la derecha';
+      }
+      candidates.push({ key: 'composition', loss, text });
+    }
+  }
+
+  if (parts.borders.available) {
+    const loss = parts.borders.max - parts.borders.score;
+    if (loss > 0.2) {
+      let text = 'Evita cortes en los bordes';
+      if (subjectKind === 'face') {
+        if (subject.w < THRESHOLDS.faceWidthMin) text = 'Acércate';
+        else if (subject.w > THRESHOLDS.faceWidthMax) text = 'Aléjate';
+        else if (headTop < THRESHOLDS.headroomMin) text = 'Sube el móvil';
+        else if (headTop > THRESHOLDS.headroomMax) text = 'Baja el móvil';
+      } else if (borders?.worstEdge === 'left') {
+        text = 'Limpia el borde izquierdo';
+      } else if (borders?.worstEdge === 'right') {
+        text = 'Limpia el borde derecho';
+      } else if (subject && subject.areaRatio < 0.05) {
+        text = 'Acércate al punto de interés';
+      } else if (subject && subject.areaRatio > 0.62) {
+        text = 'Aléjate para dar aire';
+      }
+      candidates.push({ key: 'borders', loss, text });
+    }
+  }
+
+  if (parts.lines.available) {
+    const loss = parts.lines.max - parts.lines.score;
+    if (loss > 0.25) {
+      candidates.push({
+        key: 'lines',
+        loss: loss * 0.85,
+        text: 'Busca líneas guía o mejor ángulo',
       });
     }
   }
@@ -190,21 +286,24 @@ function pickSingleInstruction(parts, context) {
 }
 
 /**
- * Evaluates a single analyzed frame from real pixel metrics + optional horizon sensor.
+ * Evaluates the complete scene (people, rooms, objects, architecture) from real pixel metrics + sensors.
  */
 export function evaluateFrame(analysis, horizonState, options = {}) {
   const lightScore = scoreLight(analysis.light);
   const sharpnessScore = scoreSharpness(analysis.sharpness);
   const isBlurry = analysis.sharpness.laplacianVar < THRESHOLDS.blurryLaplacianVar;
 
-  const horizonPart = scoreHorizon(horizonState);
+  const linesPart = scoreLines(analysis.lines);
+  const horizonPart = scoreHorizonAndVerticals(horizonState, analysis.lines);
+
+  const dirPrefix = analysis.light.direction ? `${analysis.light.direction} · ` : '';
   const lightPart = {
     key: 'light',
-    label: 'Luz',
+    label: 'Iluminación',
     available: true,
     score: lightScore,
     max: WEIGHTS.light,
-    detail: `${analysis.light.blownPct.toFixed(0)}% quem · ${analysis.light.crushedPct.toFixed(0)}% somb`,
+    detail: `${dirPrefix}${analysis.light.blownPct.toFixed(0)}% quem · ${analysis.light.crushedPct.toFixed(0)}% somb`,
   };
   const sharpnessPart = {
     key: 'sharpness',
@@ -218,105 +317,129 @@ export function evaluateFrame(analysis, horizonState, options = {}) {
       : `Nítida (var ${Math.round(analysis.sharpness.laplacianVar)})`,
   };
 
-  if (!analysis.face) {
-    let instruction = 'No veo a nadie: encuadra a una persona';
-    if (analysis.detectorStatus === 'loading' || analysis.detectorStatus === 'idle') {
-      instruction = 'Cargando detector facial…';
-    } else if (analysis.detectorStatus === 'error') {
-      instruction = 'Detector facial no disponible';
-    }
+  const hasFace = Boolean(analysis.face);
+  const sceneSubject = analysis.scene?.subject || null;
+  const hasSceneDetail = Boolean(analysis.scene?.hasDetail && sceneSubject);
 
+  // Only refuse to score when the camera sees virtually nothing (e.g. lens covered / pitch dark)
+  if (!hasFace && !hasSceneDetail) {
     return {
       hasSubject: false,
+      subjectKind: null,
       rawScore: null,
       scaledWithoutHorizon: !horizonPart.available,
-      instruction,
+      instruction: 'Escena sin detalles: apunta a un espacio o sujeto',
       ghost: null,
+      activeSubject: null,
       nearestThird: null,
       isBlurry,
       parts: {
-        position: { key: 'position', label: 'Posición', available: false, score: null, max: WEIGHTS.position, detail: 'Sin sujeto' },
-        headroom: { key: 'headroom', label: 'Aire', available: false, score: null, max: WEIGHTS.headroom, detail: 'Sin sujeto' },
-        size: { key: 'size', label: 'Tamaño', available: false, score: null, max: WEIGHTS.size, detail: 'Sin sujeto' },
+        composition: { key: 'composition', label: 'Equilibrio / Tercios', available: false, score: null, max: WEIGHTS.composition, detail: 'Sin detalles' },
+        borders: { key: 'borders', label: 'Bordes y aire', available: false, score: null, max: WEIGHTS.borders, detail: 'Sin detalles' },
         light: lightPart,
+        lines: linesPart,
         horizon: horizonPart,
         sharpness: sharpnessPart,
       },
     };
   }
 
-  const face = analysis.face;
+  const subjectKind = hasFace ? 'face' : 'scene';
+  const subject = hasFace ? analysis.face : sceneSubject;
 
-  // 1. Position (nearest rule-of-thirds power point)
+  // 1. Composition: Rule of thirds (1.5 pts) + Visual left/right balance (1.0 pt)
   let nearestThird = POWER_POINTS[0];
   let minDist = Infinity;
   for (const pt of POWER_POINTS) {
-    const d = Math.hypot(face.cx - pt.x, face.cy - pt.y);
+    const d = Math.hypot(subject.cx - pt.x, subject.cy - pt.y);
     if (d < minDist) {
       minDist = d;
       nearestThird = pt;
     }
   }
-  const positionScore =
-    minDist <= 0.04
-      ? WEIGHTS.position
-      : clamp(1 - (minDist - 0.04) / 0.31, 0, 1) * WEIGHTS.position;
+  const thirdsRatio =
+    minDist <= 0.05 ? 1.0 : clamp(1 - (minDist - 0.05) / 0.30, 0, 1);
 
-  // 2. Headroom (estimated top of hair/head ~ 0.30 * face box height above face top)
-  const headTop = Math.max(0, face.y - 0.30 * face.h);
-  let headroomScore;
-  if (headTop >= THRESHOLDS.headroomMin && headTop <= THRESHOLDS.headroomMax) {
-    headroomScore = WEIGHTS.headroom;
-  } else if (headTop < THRESHOLDS.headroomMin) {
-    headroomScore = clamp(headTop / THRESHOLDS.headroomMin, 0, 1) * WEIGHTS.headroom;
+  const lrImbalance = analysis.scene?.lrImbalance ?? 0;
+  // Slight asymmetry (up to ~0.18) is fine for rule-of-thirds; severe >0.55 is unbalanced
+  const balanceRatio =
+    lrImbalance <= 0.22 ? 1.0 : clamp(1 - (lrImbalance - 0.22) / 0.55, 0, 1);
+
+  const compositionScore =
+    (0.60 * thirdsRatio + 0.40 * balanceRatio) * WEIGHTS.composition;
+
+  // 2. Clean borders + subject framing/headroom
+  const clutterRatio = analysis.borders?.clutterRatio ?? 0;
+  const borderCleanRatio =
+    clutterRatio <= 0.90 ? 1.0 : clamp(1 - (clutterRatio - 0.90) / 0.70, 0, 1);
+
+  let headTop = null;
+  let framingRatio = 1.0;
+
+  if (subjectKind === 'face') {
+    headTop = Math.max(0, subject.y - 0.30 * subject.h);
+    let headroomRatio;
+    if (headTop >= THRESHOLDS.headroomMin && headTop <= THRESHOLDS.headroomMax) {
+      headroomRatio = 1.0;
+    } else if (headTop < THRESHOLDS.headroomMin) {
+      headroomRatio = clamp(headTop / THRESHOLDS.headroomMin, 0, 1);
+    } else {
+      headroomRatio = clamp(1 - (headTop - THRESHOLDS.headroomMax) / 0.30, 0, 1);
+    }
+
+    let sizeRatio;
+    if (subject.w >= THRESHOLDS.faceWidthMin && subject.w <= THRESHOLDS.faceWidthMax) {
+      sizeRatio = 1.0;
+    } else if (subject.w < THRESHOLDS.faceWidthMin) {
+      sizeRatio = clamp((subject.w - 0.04) / (THRESHOLDS.faceWidthMin - 0.04), 0, 1);
+    } else {
+      sizeRatio = clamp(1 - (subject.w - THRESHOLDS.faceWidthMax) / 0.30, 0, 1);
+    }
+
+    framingRatio = 0.5 * headroomRatio + 0.5 * sizeRatio;
   } else {
-    headroomScore =
-      clamp(1 - (headTop - THRESHOLDS.headroomMax) / 0.30, 0, 1) * WEIGHTS.headroom;
+    const area = subject.areaRatio ?? subject.w * subject.h;
+    if (area >= 0.06 && area <= 0.48) {
+      framingRatio = 1.0;
+    } else if (area < 0.06) {
+      framingRatio = clamp(area / 0.06, 0.25, 1);
+    } else {
+      framingRatio = clamp(1 - (area - 0.48) / 0.42, 0.2, 1);
+    }
   }
 
-  // 3. Size (face width ratio vs frame width, ideal 15%-35%)
-  let sizeScore;
-  if (face.w >= THRESHOLDS.faceWidthMin && face.w <= THRESHOLDS.faceWidthMax) {
-    sizeScore = WEIGHTS.size;
-  } else if (face.w < THRESHOLDS.faceWidthMin) {
-    sizeScore = clamp((face.w - 0.04) / (THRESHOLDS.faceWidthMin - 0.04), 0, 1) * WEIGHTS.size;
-  } else {
-    sizeScore = clamp(1 - (face.w - THRESHOLDS.faceWidthMax) / 0.30, 0, 1) * WEIGHTS.size;
-  }
+  const bordersScore = (0.60 * borderCleanRatio + 0.40 * framingRatio) * WEIGHTS.borders;
 
   const parts = {
-    position: {
-      key: 'position',
-      label: 'Posición',
+    composition: {
+      key: 'composition',
+      label: 'Equilibrio / Tercios',
       available: true,
-      score: positionScore,
-      max: WEIGHTS.position,
-      detail: `Dist ${(minDist * 100).toFixed(0)}%`,
+      score: compositionScore,
+      max: WEIGHTS.composition,
+      detail: `Tercios ${(minDist * 100).toFixed(0)}% · Equil ${Math.round((1 - lrImbalance) * 100)}%`,
     },
-    headroom: {
-      key: 'headroom',
-      label: 'Aire',
+    borders: {
+      key: 'borders',
+      label: 'Bordes y aire',
       available: true,
-      score: headroomScore,
-      max: WEIGHTS.headroom,
-      detail: `${(headTop * 100).toFixed(0)}% arriba`,
-    },
-    size: {
-      key: 'size',
-      label: 'Tamaño',
-      available: true,
-      score: sizeScore,
-      max: WEIGHTS.size,
-      detail: `${(face.w * 100).toFixed(0)}% ancho`,
+      score: bordersScore,
+      max: WEIGHTS.borders,
+      detail:
+        subjectKind === 'face'
+          ? `Aire ${(headTop * 100).toFixed(0)}% · Bordes ${Math.round(borderCleanRatio * 100)}%`
+          : `Bordes ${Math.round(borderCleanRatio * 100)}% limpios`,
     },
     light: lightPart,
+    lines: linesPart,
     horizon: horizonPart,
     sharpness: sharpnessPart,
   };
 
-  let earned = positionScore + headroomScore + sizeScore + lightScore + sharpnessScore;
+  let earned =
+    compositionScore + bordersScore + lightScore + linesPart.score + sharpnessScore;
   let maxPossible =
-    WEIGHTS.position + WEIGHTS.headroom + WEIGHTS.size + WEIGHTS.light + WEIGHTS.sharpness;
+    WEIGHTS.composition + WEIGHTS.borders + WEIGHTS.light + WEIGHTS.lines + WEIGHTS.sharpness;
 
   if (horizonPart.available) {
     earned += horizonPart.score;
@@ -324,21 +447,26 @@ export function evaluateFrame(analysis, horizonState, options = {}) {
   }
 
   const rawScore = clamp((earned / maxPossible) * 10, 0, 10);
-  const ghost = computeTargetGhostBox(face, analysis.aspectRatio || 0.75);
+  const ghost = computeTargetGhostBox(subject, analysis.aspectRatio || 0.75, subjectKind);
   const instruction = pickSingleInstruction(parts, {
-    face,
+    subject,
+    subjectKind,
     ghost,
     headTop,
     isBlurry,
     isFrontCamera: Boolean(options.isFrontCamera),
+    light: analysis.light,
+    borders: analysis.borders,
   });
 
   return {
     hasSubject: true,
+    subjectKind,
     rawScore,
     scaledWithoutHorizon: !horizonPart.available,
     instruction,
     ghost,
+    activeSubject: subject,
     nearestThird,
     isBlurry,
     parts,

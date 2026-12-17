@@ -217,7 +217,7 @@ export function renderOverlay(canvas, state) {
   drawRuleOfThirds(ctx, frameRect);
   drawHorizonIndicator(ctx, frameRect, state.horizon);
 
-  const face = state.face;
+  const subject = state.subject || state.face;
   const ghost = state.ghost;
 
   // Target Ghost Box + Guidance Arrow
@@ -238,26 +238,26 @@ export function renderOverlay(canvas, state) {
     ctx.stroke();
     ctx.restore();
 
-    if (face && !state.isPerfectLocked) {
-      const fx = frameRect.x + face.cx * frameRect.w;
-      const fy = frameRect.y + face.cy * frameRect.h;
+    if (subject && !state.isPerfectLocked) {
+      const fx = frameRect.x + subject.cx * frameRect.w;
+      const fy = frameRect.y + subject.cy * frameRect.h;
       const gcx = gx + gw / 2;
       const gcy = gy + gh / 2;
-      const normDist = Math.hypot(ghost.cx - face.cx, ghost.cy - face.cy);
+      const normDist = Math.hypot(ghost.cx - subject.cx, ghost.cy - subject.cy);
       if (normDist > 0.045) {
         drawArrow(ctx, fx, fy, gcx, gcy, '#23B5F2');
       }
     }
   }
 
-  // Detected Main Face Box
-  if (face) {
-    const fx = frameRect.x + face.x * frameRect.w;
-    const fy = frameRect.y + face.y * frameRect.h;
-    const fw = face.w * frameRect.w;
-    const fh = face.h * frameRect.h;
+  // Detected Main Subject (Face or Scene Focal Object)
+  if (subject) {
+    const fx = frameRect.x + subject.x * frameRect.w;
+    const fy = frameRect.y + subject.y * frameRect.h;
+    const fw = subject.w * frameRect.w;
+    const fh = subject.h * frameRect.h;
 
-    const faceColor = state.isPerfectLocked ? '#22C55E' : '#FFFFFF';
+    const boxColor = state.isPerfectLocked ? '#22C55E' : '#FFFFFF';
     ctx.save();
     ctx.strokeStyle = state.isPerfectLocked
       ? 'rgba(34, 197, 94, 0.35)'
@@ -266,6 +266,6 @@ export function renderOverlay(canvas, state) {
     ctx.strokeRect(fx, fy, fw, fh);
     ctx.restore();
 
-    drawCornerBrackets(ctx, fx, fy, fw, fh, 14, faceColor, 3);
+    drawCornerBrackets(ctx, fx, fy, fw, fh, 14, boxColor, 3);
   }
 }

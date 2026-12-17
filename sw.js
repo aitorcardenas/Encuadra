@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'encuadra-v4';
+const CACHE_VERSION = 'encuadra-v5';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

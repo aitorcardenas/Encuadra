@@ -69,6 +69,10 @@ a {
   background: radial-gradient(circle at 50% 8%, rgba(35, 181, 242, 0.14), transparent 55%);
 }
 
+body.is-standalone .home-shell {
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+}
+
 .home-brand {
   display: flex;
   flex-direction: column;
@@ -533,13 +537,17 @@ a {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 14px 14px calc(68px + env(safe-area-inset-bottom, 0px));
+  padding: 14px 14px calc(64px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   background: linear-gradient(0deg, rgba(6, 11, 23, 0.94) 0%, rgba(6, 11, 23, 0.72) 65%, transparent 100%);
   z-index: 5;
+}
+
+body.is-standalone .cam-bottom-hud {
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
 }
 
 /* Indicador siempre visible de lente y zoom sobre la imagen */

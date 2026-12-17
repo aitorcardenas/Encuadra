@@ -30,7 +30,7 @@ import {
   saveCameraPrefs,
 } from './cameraLenses.js';
 
-const PART_ORDER = ['position', 'headroom', 'size', 'light', 'horizon', 'sharpness'];
+const PART_ORDER = ['composition', 'borders', 'light', 'lines', 'horizon', 'sharpness'];
 const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
 
 const DEFAULT_REAR_LENS = Object.freeze({
@@ -817,7 +817,7 @@ function startLiveAnalysisLoop() {
       focalMm: isProMode ? state.focalMm : null,
       proLensWarning,
       frameRect,
-      face: analysis.face,
+      subject: tracked.activeSubject || analysis.face,
       ghost: tracked.ghost,
       horizon: horizonState,
       isPerfectLocked: tracked.isPerfectLocked,
@@ -981,19 +981,21 @@ async function runTestEvaluation() {
 
   renderBreakdown(els.testBreakdownList, els.testScaleNote, evaluation);
 
-  const faceTxt = analysis.face
-    ? `Cara ${(analysis.face.w * 100).toFixed(0)}% ancho · conf ${(analysis.face.confidence * 100).toFixed(0)}%`
-    : 'Sin cara detectada';
+  const subjectTxt = analysis.face
+    ? `Persona ${(analysis.face.w * 100).toFixed(0)}% ancho · conf ${(analysis.face.confidence * 100).toFixed(0)}%`
+    : analysis.scene?.hasDetail
+      ? `Escena · Equil ${Math.round((1 - analysis.scene.lrImbalance) * 100)}%`
+      : 'Escena sin detalles';
   els.testRawStats.textContent =
-    `${faceTxt} · Luz media ${Math.round(analysis.light.meanLuma)} · ` +
-    `Quemados ${analysis.light.blownPct.toFixed(1)}% · Sombras ${analysis.light.crushedPct.toFixed(1)}% · ` +
+    `${subjectTxt} · ${analysis.light.direction} · ` +
+    `Quem ${analysis.light.blownPct.toFixed(1)}% · Somb ${analysis.light.crushedPct.toFixed(1)}% · ` +
     `Laplaciano ${Math.round(analysis.sharpness.laplacianVar)}`;
 
   const stageRect = els.testImage.getBoundingClientRect();
   renderOverlay(els.testOverlay, {
     isProMode: false,
     frameRect: { x: 0, y: 0, w: stageRect.width, h: stageRect.height },
-    face: analysis.face,
+    subject: evaluation.activeSubject || analysis.face,
     ghost: evaluation.ghost,
     horizon: staticHorizon,
     isPerfectLocked: evaluation.hasSubject && evaluation.rawScore >= 9.0,
@@ -1204,12 +1206,17 @@ function registerEvents() {
     }
   });
 
-  const isStandalone =
-    window.matchMedia?.('(display-mode: standalone)')?.matches ||
-    window.navigator.standalone === true;
-  if (isStandalone) {
-    els.btnInstallPwa.hidden = true;
-  }
+  const standaloneMq = window.matchMedia?.('(display-mode: standalone)');
+  const syncStandaloneMode = () => {
+    const isStandalone = Boolean(standaloneMq?.matches || window.navigator.standalone === true);
+    document.body.classList.toggle('is-standalone', isStandalone);
+    if (isStandalone) {
+      els.btnInstallPwa.hidden = true;
+      els.installManualHint.hidden = true;
+    }
+  };
+  syncStandaloneMode();
+  standaloneMq?.addEventListener?.('change', syncStandaloneMode);
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
