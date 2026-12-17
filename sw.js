@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'encuadra-v1';
+const CACHE_VERSION = 'encuadra-v2';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const APP_SHELL_ASSETS = [
   './encuadra-maskable-192.png',
   './encuadra-maskable-512.png',
   './js/config.js',
+  './js/cameraLenses.js',
   './js/faceDetector.js',
   './js/analyzer.js',
   './js/scorer.js',

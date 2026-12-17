@@ -207,6 +207,7 @@ a {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: none;
 }
 
 .camera-video {
@@ -215,10 +216,13 @@ a {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transform-origin: center center;
+  transform: scaleX(var(--video-mirror, 1)) scale(var(--video-scale, 1));
+  transition: transform 0.06s linear;
 }
 
 .camera-video.is-mirrored {
-  transform: scaleX(-1);
+  --video-mirror: -1;
 }
 
 .camera-overlay {
@@ -250,11 +254,22 @@ a {
   right: 0;
   padding: max(12px, env(safe-area-inset-top)) 14px 12px;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: linear-gradient(180deg, rgba(6, 11, 23, 0.78) 0%, transparent 100%);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.cam-top-row {
+  display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;
-  background: linear-gradient(180deg, rgba(6, 11, 23, 0.78) 0%, transparent 100%);
-  z-index: 5;
+}
+
+.cam-top-row > * {
+  pointer-events: auto;
 }
 
 .cam-top-left,
@@ -406,7 +421,7 @@ a {
 /* ==================== DESGLOSE ==================== */
 .breakdown-panel {
   position: absolute;
-  top: calc(max(12px, env(safe-area-inset-top)) + 74px);
+  top: calc(max(12px, env(safe-area-inset-top)) + 132px);
   right: 14px;
   width: min(290px, calc(100vw - 28px));
   padding: 12px 14px;
@@ -502,13 +517,129 @@ a {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 16px 16px max(20px, env(safe-area-inset-bottom));
+  padding: 12px 16px max(16px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  background: linear-gradient(0deg, rgba(6, 11, 23, 0.88) 0%, transparent 100%);
+  gap: 10px;
+  background: linear-gradient(0deg, rgba(6, 11, 23, 0.9) 0%, transparent 100%);
   z-index: 5;
+}
+
+/* Indicador siempre visible de lente y zoom sobre la imagen */
+.lens-zoom-badge {
+  align-self: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(10, 18, 36, 0.82);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(35, 181, 242, 0.35);
+  color: var(--white);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Dock selector de lente y zoom */
+.lens-zoom-dock {
+  width: 100%;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.lens-fallback-note {
+  font-size: 0.72rem;
+  color: #CBD5E1;
+  background: rgba(16, 27, 51, 0.86);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 3px 10px;
+  text-align: center;
+}
+
+.lens-zoom-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lens-selector {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+}
+
+.lens-btn {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #CBD5E1;
+  font-size: 0.84rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lens-btn.is-active {
+  background: var(--celeste);
+  color: #041022;
+}
+
+.zoom-stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.zoom-step-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--white);
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.zoom-step-btn:active {
+  transform: scale(0.92);
+}
+
+.zoom-readout {
+  min-width: 44px;
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--celeste);
 }
 
 .instruction-pill {
@@ -630,6 +761,11 @@ a {
   align-items: center;
   gap: 6px;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.focal-group::-webkit-scrollbar {
+  display: none;
 }
 
 .focal-label {
@@ -641,18 +777,18 @@ a {
 
 .focal-bar {
   display: flex;
-  gap: 4px;
+  gap: 3px;
 }
 
 .focal-btn {
-  min-width: 42px;
+  min-width: 38px;
   height: 40px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: #CBD5E1;
-  font-size: 0.88rem;
+  font-size: 0.85rem;
   font-weight: 700;
   cursor: pointer;
 }

@@ -196,6 +196,20 @@ export function renderOverlay(canvas, state) {
       ctx.fill();
       ctx.fillStyle = '#23B5F2';
       ctx.fillText(badge, bx + 8, by + 16);
+
+      if (state.proLensWarning) {
+        const warnText = `Lente larga para ${state.focalMm} mm`;
+        ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+        const ww = ctx.measureText(warnText).width;
+        const wx = frameRect.x + 10;
+        const wy = Math.min(frameRect.y + frameRect.h - 32, by + 30);
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(wx, wy, ww + 14, 22, 6);
+        ctx.fill();
+        ctx.fillStyle = '#FDE68A';
+        ctx.fillText(warnText, wx + 7, wy + 15);
+      }
     }
     ctx.restore();
   }

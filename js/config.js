@@ -20,7 +20,11 @@ export const WEIGHTS = Object.freeze({
 });
 
 export const FOCAL_LENGTHS = Object.freeze([24, 35, 50, 85, 135]);
-export const BASE_FOCAL_MM = 24;
+export const BASE_FOCAL_MM = 26;
+
+export const DIGITAL_ZOOM_MIN = 1.0;
+export const DIGITAL_ZOOM_MAX = 5.0;
+export const DIGITAL_ZOOM_PRESETS = Object.freeze([1, 2, 5]);
 
 export const THRESHOLDS = Object.freeze({
   headroomMin: 0.05,
@@ -43,3 +47,5 @@ export const SAMPLE_IMAGES = Object.freeze({
 });
 
 export const CALIBRATION_STORAGE_KEY = 'encuadra_pro_calibration_v1';
+export const CALIBRATION_MAP_STORAGE_KEY = 'encuadra_pro_calibration_v2';
+export const CAMERA_PREFS_STORAGE_KEY = 'encuadra_camera_prefs_v1';

@@ -74,33 +74,40 @@
 
       <!-- HUD Superior -->
       <header class="cam-top-hud">
-        <div class="cam-top-left">
-          <button id="btn-cam-back" type="button" class="hud-icon-btn" aria-label="Volver al inicio">
-            ←
-          </button>
-          <div class="hud-status-stack">
-            <span id="cam-mode-pill" class="mode-pill">Modo móvil</span>
-            <div class="hud-badges-row">
-              <span id="cam-detector-badge" class="hud-badge">Cargando IA…</span>
-              <span id="cam-horizon-badge" class="hud-badge">Nivel --</span>
+        <div class="cam-top-row">
+          <div class="cam-top-left">
+            <button id="btn-cam-back" type="button" class="hud-icon-btn" aria-label="Volver al inicio">
+              ←
+            </button>
+            <div class="hud-status-stack">
+              <span id="cam-mode-pill" class="mode-pill">Modo móvil</span>
+              <div class="hud-badges-row">
+                <span id="cam-detector-badge" class="hud-badge">Cargando IA…</span>
+                <span id="cam-horizon-badge" class="hud-badge">Nivel --</span>
+              </div>
             </div>
+          </div>
+
+          <div class="cam-top-right">
+            <button id="btn-ios-level" type="button" class="hud-pill-btn" hidden>
+              Activar nivel
+            </button>
+            <button id="btn-sound-toggle" type="button" class="hud-pill-btn" hidden>
+              Sonido ON
+            </button>
+            <button id="cam-score-btn" type="button" class="score-ring-btn" aria-label="Ver desglose de puntuación">
+              <svg class="score-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+                <circle class="score-ring-bg" cx="32" cy="32" r="26"></circle>
+                <circle id="cam-ring-progress" class="score-ring-progress" cx="32" cy="32" r="26" data-color="neutral"></circle>
+              </svg>
+              <span id="cam-score-value" class="score-ring-value">--</span>
+            </button>
           </div>
         </div>
 
-        <div class="cam-top-right">
-          <button id="btn-ios-level" type="button" class="hud-pill-btn" hidden>
-            Activar nivel
-          </button>
-          <button id="btn-sound-toggle" type="button" class="hud-pill-btn" hidden>
-            Sonido ON
-          </button>
-          <button id="cam-score-btn" type="button" class="score-ring-btn" aria-label="Ver desglose de puntuación">
-            <svg class="score-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
-              <circle class="score-ring-bg" cx="32" cy="32" r="26"></circle>
-              <circle id="cam-ring-progress" class="score-ring-progress" cx="32" cy="32" r="26" data-color="neutral"></circle>
-            </svg>
-            <span id="cam-score-value" class="score-ring-value">--</span>
-          </button>
+        <!-- Indicador siempre visible de lente y zoom -->
+        <div id="cam-lens-zoom-badge" class="lens-zoom-badge" aria-live="polite">
+          1x · 1x Digital
         </div>
       </header>
 
@@ -115,6 +122,19 @@
       <footer class="cam-bottom-hud">
         <div id="cam-instruction-pill" class="instruction-pill" aria-live="polite">
           Iniciando cámara…
+        </div>
+
+        <!-- Selector de lente trasera + zoom -->
+        <div id="lens-zoom-dock" class="lens-zoom-dock">
+          <div id="lens-fallback-note" class="lens-fallback-note" hidden></div>
+          <div class="lens-zoom-row">
+            <div id="lens-selector" class="lens-selector" role="group" aria-label="Selector de lente"></div>
+            <div class="zoom-stepper" role="group" aria-label="Control de zoom">
+              <button id="btn-zoom-out" type="button" class="zoom-step-btn" aria-label="Alejar zoom">−</button>
+              <span id="zoom-readout" class="zoom-readout">1x</span>
+              <button id="btn-zoom-in" type="button" class="zoom-step-btn" aria-label="Acercar zoom">+</button>
+            </div>
+          </div>
         </div>
 
         <!-- Controles Modo Móvil -->
@@ -138,7 +158,7 @@
         <div id="pro-controls" class="pro-controls" hidden>
           <div id="calib-panel" class="calib-panel" hidden>
             <div class="calib-header">
-              <span>Calibración zapata</span>
+              <span id="calib-lens-label">Calibración zapata</span>
               <button id="btn-calib-reset" type="button" class="calib-reset-btn">Centrar</button>
             </div>
             <label class="calib-row">
