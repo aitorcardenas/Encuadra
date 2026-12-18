@@ -8,7 +8,7 @@ export const FACE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
 
 export const ANALYSIS_WIDTH = 160;
-export const ANALYSIS_INTERVAL_MS = 130; // ~7.7 Hz (within 5-10 FPS)
+export const ANALYSIS_INTERVAL_MS = 110; // ~9 Hz for responsive tracking
 
 export const WEIGHTS = Object.freeze({
   composition: 2.5,
@@ -19,13 +19,28 @@ export const WEIGHTS = Object.freeze({
   sharpness: 1.5,
 });
 
+export const ASPECT_FORMATS = Object.freeze({
+  '3:4': { label: '3:4', ratio: 3 / 4 },
+  '4:5': { label: '4:5', ratio: 4 / 5 },
+  '1:1': { label: '1:1', ratio: 1 },
+  '16:9': { label: '16:9', ratio: 9 / 16 }, // Vertical 9:16 mobile framing
+});
+
+export const LOOKS = Object.freeze([
+  { id: 'original', label: 'Original' },
+  { id: 'cine', label: 'CINE' },
+  { id: 'honey', label: 'HONEY' },
+  { id: 'sienna', label: 'SIENNA' },
+  { id: 'arco', label: 'ARCO' },
+]);
+
 export const FOCAL_LENGTHS = Object.freeze([24, 35, 50, 85, 135]);
 export const BASE_FOCAL_MM = 26;
 
 export const DIGITAL_ZOOM_MIN = 1.0;
-export const DIGITAL_ZOOM_MAX = 4.0;
+export const DIGITAL_ZOOM_MAX = 8.0;
 export const DIGITAL_ZOOM_STEP = 0.5;
-export const DIGITAL_ZOOM_PRESETS = Object.freeze([1, 2, 4]);
+export const DIGITAL_ZOOM_PRESETS = Object.freeze([1, 2, 4, 8]);
 
 export const THRESHOLDS = Object.freeze({
   headroomMin: 0.05,
@@ -38,6 +53,7 @@ export const THRESHOLDS = Object.freeze({
   blurryLaplacianVar: 65,
   perfectScore: 9.0,
   perfectHoldMs: 1000,
+  readyHoldMs: 500, // ~0.5s stable for Framed "Listo"
   proAlertScore: 9.5,
   smoothingWindow: 6,
 });

@@ -109,9 +109,12 @@
           </div>
         </div>
 
-        <!-- Indicador siempre visible de lente y zoom -->
-        <div id="cam-lens-zoom-badge" class="lens-zoom-badge" aria-live="polite">
-          1x · 1x Digital
+        <!-- Selector de formato + indicador de lente y zoom -->
+        <div class="cam-top-meta">
+          <div id="format-bar" class="format-bar" role="group" aria-label="Formato de encuadre"></div>
+          <div id="cam-lens-zoom-badge" class="lens-zoom-badge" aria-live="polite">
+            1x · 1x Digital
+          </div>
         </div>
       </header>
 
@@ -125,8 +128,9 @@
       <!-- HUD Inferior -->
       <footer class="cam-bottom-hud">
         <div id="cam-instruction-pill" class="instruction-pill" aria-live="polite">
-          Iniciando cámara…
+          Pulsa ✦ para escanear la escena
         </div>
+        <div id="cam-advice-sub" class="advice-sub" hidden></div>
 
         <!-- Selector de lente trasera + zoom -->
         <div id="lens-zoom-dock" class="lens-zoom-dock">
@@ -141,21 +145,32 @@
           </div>
         </div>
 
-        <!-- Controles Modo Móvil -->
+        <!-- Controles Modo Móvil (Flujo Framed) -->
         <div id="mobile-controls" class="mobile-controls">
-          <button id="btn-flip-camera" type="button" class="round-tool-btn" aria-label="Cambiar cámara">
-            ↻
-            <span>Cámara</span>
-          </button>
+          <div class="mobile-side-group">
+            <div id="last-thumb-slot" class="thumb-slot" aria-label="Última foto guardada">
+              <img id="last-thumb-img" alt="Miniatura última foto" class="thumb-img" hidden>
+            </div>
+            <button id="btn-flip-camera" type="button" class="round-tool-btn round-tool-btn--sm" aria-label="Cambiar cámara">
+              ↻
+              <span>Cámara</span>
+            </button>
+          </div>
 
           <button id="btn-shutter" type="button" class="shutter-btn" aria-label="Hacer foto">
             <span class="shutter-inner"></span>
           </button>
 
-          <button id="btn-auto-shutter" type="button" class="round-tool-btn" aria-pressed="false">
-            10/10
-            <span>Auto</span>
-          </button>
+          <div class="mobile-side-group">
+            <button id="btn-discard-scan" type="button" class="round-tool-btn round-tool-btn--sm round-tool-btn--danger" aria-label="Descartar sugerencia" hidden>
+              ✕
+              <span>Quitar</span>
+            </button>
+            <button id="btn-scan-scene" type="button" class="round-tool-btn round-tool-btn--scan" aria-label="Escanear escena">
+              ✦
+              <span>Escanear</span>
+            </button>
+          </div>
         </div>
 
         <!-- Controles Modo Profesional -->
@@ -190,13 +205,42 @@
       </footer>
     </div>
 
-    <!-- Modal de foto capturada (Modo Móvil) -->
-    <div id="capture-modal" class="capture-modal" hidden>
-      <div class="capture-card">
-        <img id="capture-preview-img" alt="Foto capturada con Encuadra" class="capture-preview">
-        <div class="capture-actions">
-          <a id="btn-capture-download" class="btn-primary-lg" download="encuadra.jpg">Descargar foto</a>
-          <button id="btn-capture-close" type="button" class="btn-ghost-lg">Seguir</button>
+    <!-- Editor real de foto capturada (Looks + Adjust) -->
+    <div id="editor-modal" class="editor-modal" hidden>
+      <div class="editor-shell">
+        <div class="editor-stage">
+          <canvas id="editor-canvas" class="editor-canvas"></canvas>
+        </div>
+
+        <div class="editor-controls">
+          <div class="editor-section-label">Looks</div>
+          <div id="editor-looks-bar" class="editor-looks-bar" role="group" aria-label="Filtros Looks"></div>
+
+          <div class="editor-section-label">Ajustes</div>
+          <div class="editor-adjust-grid">
+            <label class="calib-row">
+              <span>Brillo</span>
+              <input id="edit-brightness" type="range" min="-50" max="50" step="1" value="0">
+              <strong id="edit-brightness-val">0</strong>
+            </label>
+            <label class="calib-row">
+              <span>Contraste</span>
+              <input id="edit-contrast" type="range" min="-50" max="50" step="1" value="0">
+              <strong id="edit-contrast-val">0</strong>
+            </label>
+            <label class="calib-row">
+              <span>Saturación</span>
+              <input id="edit-saturation" type="range" min="-50" max="50" step="1" value="0">
+              <strong id="edit-saturation-val">0</strong>
+            </label>
+          </div>
+
+          <p id="editor-save-note" class="editor-save-note"></p>
+
+          <div class="capture-actions">
+            <button id="btn-editor-delete" type="button" class="btn-ghost-lg btn-danger-outline">Borrar</button>
+            <button id="btn-editor-save" type="button" class="btn-primary-lg">Guardar</button>
+          </div>
         </div>
       </div>
     </div>

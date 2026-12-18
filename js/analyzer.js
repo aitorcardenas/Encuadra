@@ -492,6 +492,7 @@ export function analyzeSource(source, roiNorm = { x: 0, y: 0, w: 1, h: 1 }, opti
     face,
     detectorStatus,
     detectorError,
+    imageData,
     ...metrics,
   };
 }

@@ -7,22 +7,18 @@ function drawCornerBrackets(ctx, x, y, w, h, len, color, lineWidth = 2.5) {
   ctx.lineJoin = 'round';
   ctx.beginPath();
 
-  // Top-left
   ctx.moveTo(x, y + l);
   ctx.lineTo(x, y);
   ctx.lineTo(x + l, y);
 
-  // Top-right
   ctx.moveTo(x + w - l, y);
   ctx.lineTo(x + w, y);
   ctx.lineTo(x + w, y + l);
 
-  // Bottom-right
   ctx.moveTo(x + w, y + h - l);
   ctx.lineTo(x + w, y + h);
   ctx.lineTo(x + w - l, y + h);
 
-  // Bottom-left
   ctx.moveTo(x + l, y + h);
   ctx.lineTo(x, y + h);
   ctx.lineTo(x, y + h - l);
@@ -137,8 +133,103 @@ function drawHorizonIndicator(ctx, rect, horizonState) {
   ctx.restore();
 }
 
+function drawFramedTrackingOverlay(ctx, frameRect, framed) {
+  const { scanState, targetBox, trackedBox, label } = framed;
+  if (scanState !== 'tracking' && scanState !== 'ready') return;
+
+  const isReady = scanState === 'ready';
+
+  // 1. Fixed yellow rounded-corner destination rectangle
+  if (targetBox) {
+    const tx = frameRect.x + targetBox.x * frameRect.w;
+    const ty = frameRect.y + targetBox.y * frameRect.h;
+    const tw = targetBox.w * frameRect.w;
+    const th = targetBox.h * frameRect.h;
+
+    ctx.save();
+    ctx.strokeStyle = isReady ? '#22C55E' : '#FACC15';
+    ctx.lineWidth = isReady ? 3.5 : 2.5;
+    ctx.fillStyle = isReady ? 'rgba(34, 197, 94, 0.12)' : 'rgba(250, 204, 21, 0.08)';
+    ctx.beginPath();
+    ctx.roundRect(tx, ty, tw, th, 16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Cross "+" following the real tracked motif + dashed line + measured label
+  if (trackedBox) {
+    const cx = frameRect.x + trackedBox.cx * frameRect.w;
+    const cy = frameRect.y + trackedBox.cy * frameRect.h;
+    const crossColor = isReady ? '#22C55E' : '#FFFFFF';
+
+    ctx.save();
+    ctx.strokeStyle = crossColor;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy);
+    ctx.lineTo(cx + 12, cy);
+    ctx.moveTo(cx, cy - 12);
+    ctx.lineTo(cx, cy + 12);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = isReady ? '#22C55E' : '#FACC15';
+    ctx.fill();
+    ctx.restore();
+
+    if (label) {
+      const placeLeft = cx > frameRect.x + frameRect.w * 0.52;
+      const placeAbove = cy > frameRect.y + frameRect.h * 0.25;
+      const arrowGlyph = placeLeft
+        ? placeAbove ? '↘' : '↗'
+        : placeAbove ? '↙' : '↖';
+      const fullLabel = `${label} ${arrowGlyph}`;
+
+      ctx.save();
+      ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+      const textW = ctx.measureText(fullLabel).width;
+      const pillW = textW + 18;
+      const pillH = 26;
+
+      const pillX = placeLeft
+        ? Math.max(frameRect.x + 8, cx - pillW - 22)
+        : Math.min(frameRect.x + frameRect.w - pillW - 8, cx + 22);
+      const pillY = placeAbove
+        ? Math.max(frameRect.y + 8, cy - pillH - 22)
+        : Math.min(frameRect.y + frameRect.h - pillH - 8, cy + 22);
+
+      const anchorX = placeLeft ? pillX + pillW : pillX;
+      const anchorY = pillY + pillH / 2;
+
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(anchorX, anchorY);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(10, 18, 36, 0.88)';
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#FACC15';
+      ctx.fillText(fullLabel, pillX + 9, pillY + 17);
+      ctx.restore();
+    }
+  }
+}
+
 /**
- * Renders viewfinder overlays: Pro mask, rule of thirds, horizon level, face box, ghost box & arrow.
+ * Renders viewfinder overlays: aspect-ratio mask, Framed scan guides, or Pro/Test mode guides.
  */
 export function renderOverlay(canvas, state) {
   const rect = canvas.getBoundingClientRect();
@@ -160,19 +251,35 @@ export function renderOverlay(canvas, state) {
   ctx.clearRect(0, 0, cssW, cssH);
 
   const frameRect = state.frameRect || { x: 0, y: 0, w: cssW, h: cssH };
+  const hasAspectCrop =
+    frameRect.x > 1 || frameRect.y > 1 || frameRect.w < cssW - 2 || frameRect.h < cssH - 2;
 
-  // Pro Mode darkened outer crop + focal frame border
-  if (state.isProMode) {
+  // Mask outside active aspect format or Pro focal box
+  if (state.isProMode || hasAspectCrop) {
     ctx.save();
-    ctx.fillStyle = 'rgba(6, 11, 23, 0.68)';
+    ctx.fillStyle = state.isProMode ? 'rgba(6, 11, 23, 0.68)' : 'rgba(6, 11, 23, 0.78)';
     ctx.beginPath();
     ctx.rect(0, 0, cssW, cssH);
     ctx.rect(frameRect.x, frameRect.y, frameRect.w, frameRect.h);
     ctx.fill('evenodd');
 
-    ctx.strokeStyle = state.isPerfectLocked ? '#22C55E' : 'rgba(35, 181, 242, 0.7)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = state.isPerfectLocked ? '#22C55E' : 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 1;
     ctx.strokeRect(frameRect.x, frameRect.y, frameRect.w, frameRect.h);
+    ctx.restore();
+  }
+
+  // Framed on-demand flow in Mobile Mode
+  if (state.framed) {
+    if (state.framed.scanState === 'tracking' || state.framed.scanState === 'ready') {
+      drawRuleOfThirds(ctx, frameRect);
+      drawHorizonIndicator(ctx, frameRect, state.horizon);
+      drawFramedTrackingOverlay(ctx, frameRect, state.framed);
+    }
+    return;
+  }
+
+  if (state.isProMode) {
     drawCornerBrackets(
       ctx,
       frameRect.x,
@@ -185,6 +292,7 @@ export function renderOverlay(canvas, state) {
     );
 
     if (state.focalMm) {
+      ctx.save();
       const badge = `${state.focalMm} mm`;
       ctx.font = '700 12px system-ui, -apple-system, sans-serif';
       const tw = ctx.measureText(badge).width;
@@ -210,8 +318,8 @@ export function renderOverlay(canvas, state) {
         ctx.fillStyle = '#FDE68A';
         ctx.fillText(warnText, wx + 7, wy + 15);
       }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   drawRuleOfThirds(ctx, frameRect);
@@ -220,7 +328,6 @@ export function renderOverlay(canvas, state) {
   const subject = state.subject || state.face;
   const ghost = state.ghost;
 
-  // Target Ghost Box + Guidance Arrow
   if (ghost) {
     const gx = frameRect.x + ghost.x * frameRect.w;
     const gy = frameRect.y + ghost.y * frameRect.h;
@@ -250,7 +357,6 @@ export function renderOverlay(canvas, state) {
     }
   }
 
-  // Detected Main Subject (Face or Scene Focal Object)
   if (subject) {
     const fx = frameRect.x + subject.x * frameRect.w;
     const fy = frameRect.y + subject.y * frameRect.h;

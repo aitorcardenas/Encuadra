@@ -1,5 +1,6 @@
 import {
   ANALYSIS_INTERVAL_MS,
+  ASPECT_FORMATS,
   BASE_FOCAL_MM,
   CALIBRATION_MAP_STORAGE_KEY,
   CALIBRATION_STORAGE_KEY,
@@ -9,7 +10,9 @@ import {
   DIGITAL_ZOOM_PRESETS,
   DIGITAL_ZOOM_STEP,
   FOCAL_LENGTHS,
+  LOOKS,
   SAMPLE_IMAGES,
+  THRESHOLDS,
 } from './config.js';
 import { initFaceDetector, getDetectorStatus, getDetectorError } from './faceDetector.js';
 import { analyzeSource } from './analyzer.js';
@@ -29,6 +32,9 @@ import {
   saveCalibrationMap,
   saveCameraPrefs,
 } from './cameraLenses.js';
+import { extractTemplate, trackTemplate } from './tracker.js';
+import { scanScene } from './sceneScanner.js';
+import { renderEditedCanvas } from './editor.js';
 
 const PART_ORDER = ['composition', 'borders', 'light', 'lines', 'horizon', 'sharpness'];
 const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
@@ -49,11 +55,10 @@ const state = {
   facingMode: 'environment',
   stream: null,
   analysisTimer: null,
-  autoShutterEnabled: false,
-  lastAutoShutterMs: 0,
   showCameraBreakdown: false,
   showCalibration: false,
   focalMm: 50,
+  aspectFormat: '3:4',
   rearLenses: [],
   canDistinguishLenses: false,
   lensNotice: null,
@@ -62,7 +67,7 @@ const state = {
   zoomMode: 'digital', // 'optical' | 'digital'
   zoomMin: DIGITAL_ZOOM_MIN,
   zoomMax: DIGITAL_ZOOM_MAX,
-  zoomStep: 0.1,
+  opticalMaxZoom: 1.0,
   lastOpticalApplyMs: 0,
   cameraPrefs: loadCameraPrefs(CAMERA_PREFS_STORAGE_KEY),
   calibrationMap: loadCalibrationMap(CALIBRATION_MAP_STORAGE_KEY, CALIBRATION_STORAGE_KEY),
@@ -70,7 +75,27 @@ const state = {
   deferredInstallPrompt: null,
   testSampleKey: 'good',
   testObjectUrl: null,
-  capturedBlobUrl: null,
+  thumbBlobUrl: null,
+  framed: {
+    scanState: 'idle', // 'idle' | 'tracking' | 'ready' | 'lost'
+    template: null,
+    targetBox: null,
+    trackedBox: null,
+    lastTrack: null,
+    label: '',
+    advice: '',
+    readySinceMs: null,
+    readySoundPlayed: false,
+    pendingScan: false,
+    invalidatedMsg: null,
+  },
+  editor: {
+    sourceCanvas: document.createElement('canvas'),
+    look: 'original',
+    brightness: 0,
+    contrast: 0,
+    saturation: 0,
+  },
 };
 
 const tracker = new ScoreTracker();
@@ -108,12 +133,14 @@ const els = {
   camScoreValue: document.getElementById('cam-score-value'),
   camHorizonBadge: document.getElementById('cam-horizon-badge'),
   camDetectorBadge: document.getElementById('cam-detector-badge'),
+  formatBar: document.getElementById('format-bar'),
   camLensZoomBadge: document.getElementById('cam-lens-zoom-badge'),
 
   camBreakdownPanel: document.getElementById('cam-breakdown-panel'),
   camBreakdownList: document.getElementById('cam-breakdown-list'),
   camScaleNote: document.getElementById('cam-scale-note'),
   camInstructionPill: document.getElementById('cam-instruction-pill'),
+  camAdviceSub: document.getElementById('cam-advice-sub'),
 
   lensZoomDock: document.getElementById('lens-zoom-dock'),
   lensFallbackNote: document.getElementById('lens-fallback-note'),
@@ -123,9 +150,11 @@ const els = {
   btnZoomIn: document.getElementById('btn-zoom-in'),
 
   mobileControls: document.getElementById('mobile-controls'),
+  lastThumbImg: document.getElementById('last-thumb-img'),
   btnFlipCamera: document.getElementById('btn-flip-camera'),
   btnShutter: document.getElementById('btn-shutter'),
-  btnAutoShutter: document.getElementById('btn-auto-shutter'),
+  btnScanScene: document.getElementById('btn-scan-scene'),
+  btnDiscardScan: document.getElementById('btn-discard-scan'),
 
   proControls: document.getElementById('pro-controls'),
   focalBar: document.getElementById('focal-bar'),
@@ -138,10 +167,18 @@ const els = {
   calibYVal: document.getElementById('calib-y-val'),
   btnCalibReset: document.getElementById('btn-calib-reset'),
 
-  captureModal: document.getElementById('capture-modal'),
-  capturePreviewImg: document.getElementById('capture-preview-img'),
-  btnCaptureDownload: document.getElementById('btn-capture-download'),
-  btnCaptureClose: document.getElementById('btn-capture-close'),
+  editorModal: document.getElementById('editor-modal'),
+  editorCanvas: document.getElementById('editor-canvas'),
+  editorLooksBar: document.getElementById('editor-looks-bar'),
+  editBrightness: document.getElementById('edit-brightness'),
+  editContrast: document.getElementById('edit-contrast'),
+  editSaturation: document.getElementById('edit-saturation'),
+  editBrightnessVal: document.getElementById('edit-brightness-val'),
+  editContrastVal: document.getElementById('edit-contrast-val'),
+  editSaturationVal: document.getElementById('edit-saturation-val'),
+  editorSaveNote: document.getElementById('editor-save-note'),
+  btnEditorDelete: document.getElementById('btn-editor-delete'),
+  btnEditorSave: document.getElementById('btn-editor-save'),
 
   btnTestBack: document.getElementById('btn-test-back'),
   testSampleTabs: document.getElementById('test-sample-tabs'),
@@ -197,10 +234,6 @@ function persistCameraPrefs() {
     ...(state.cameraPrefs.zoomByLens || {}),
     [lensKey]: state.zoom,
   };
-  if (state.activeLens?.role) {
-    nextZoomByLens[state.activeLens.role] = state.zoom;
-  }
-
   state.cameraPrefs = {
     deviceId: isUsingFrontCamera() ? state.cameraPrefs.deviceId : state.activeLens?.deviceId || null,
     lensRole: isUsingFrontCamera() ? state.cameraPrefs.lensRole : state.activeLens?.role || 'wide',
@@ -218,12 +251,41 @@ function setActiveScreen(name) {
   els.screenTest.classList.toggle('active', name === 'test');
 }
 
+function resetFramedSuggestion(reasonMsg = null) {
+  state.framed.scanState = 'idle';
+  state.framed.template = null;
+  state.framed.targetBox = null;
+  state.framed.trackedBox = null;
+  state.framed.lastTrack = null;
+  state.framed.label = '';
+  state.framed.advice = '';
+  state.framed.readySinceMs = null;
+  state.framed.readySoundPlayed = false;
+  state.framed.pendingScan = false;
+  state.framed.invalidatedMsg = reasonMsg;
+
+  els.btnDiscardScan.hidden = true;
+  els.perfectBorder.classList.remove('is-active');
+  els.camInstructionPill.classList.remove('is-ready-framed', 'is-lost', 'is-perfect');
+  els.camAdviceSub.hidden = true;
+
+  if (state.cameraMode === 'mobile') {
+    els.camInstructionPill.textContent = reasonMsg || 'Pulsa ✦ para escanear la escena';
+  }
+}
+
+function invalidateSuggestionIfActive() {
+  if (state.cameraMode === 'mobile' && state.framed.scanState !== 'idle') {
+    resetFramedSuggestion('Configuración cambiada, pulsa ✦ para escanear');
+  }
+}
+
 /**
  * Computes how a video element with object-fit: cover maps its intrinsic pixels onto the CSS stage.
  */
 function getCoverMapping(videoW, videoH, stageW, stageH) {
   if (!videoW || !videoH || !stageW || !stageH) {
-    return { roiNorm: { x: 0, y: 0, w: 1, h: 1 } };
+    return { scale: 1, offsetX: 0, offsetY: 0, roiNorm: { x: 0, y: 0, w: 1, h: 1 } };
   }
   const scale = Math.max(stageW / videoW, stageH / videoH);
   const renderedW = videoW * scale;
@@ -235,6 +297,8 @@ function getCoverMapping(videoW, videoH, stageW, stageH) {
     scale,
     offsetX,
     offsetY,
+    renderedW,
+    renderedH,
     roiNorm: {
       x: clamp(offsetX / renderedW, 0, 1),
       y: clamp(offsetY / renderedH, 0, 1),
@@ -245,9 +309,50 @@ function getCoverMapping(videoW, videoH, stageW, stageH) {
 }
 
 /**
- * Computes the Pro Mode simulated focal frame in CSS pixels inside the camera stage,
- * and maps it back to normalized intrinsic video coordinates (including digital zoom).
+ * Computes the active format frame (3:4, 4:5, 1:1, 16:9) inside the stage,
+ * returning both unzoomed analysis ROI (always original frame) and zoomed capture ROI.
  */
+function getAspectFrameLayout(stageW, stageH, videoW, videoH) {
+  const format = ASPECT_FORMATS[state.aspectFormat] || ASPECT_FORMATS['3:4'];
+  const targetRatio = format.ratio;
+
+  const maxW = stageW * 0.94;
+  const maxH = stageH * 0.72;
+  let frameW = maxW;
+  let frameH = frameW / targetRatio;
+
+  if (frameH > maxH) {
+    frameH = maxH;
+    frameW = frameH * targetRatio;
+  }
+
+  const frameRect = {
+    x: Math.round((stageW - frameW) / 2),
+    y: Math.round(clamp((stageH - frameH) * 0.36, 54, stageH - frameH - 10)),
+    w: Math.round(frameW),
+    h: Math.round(frameH),
+  };
+
+  if (!videoW || !videoH) {
+    const unit = { x: 0, y: 0, w: 1, h: 1 };
+    return { frameRect, unzoomedRoiNorm: unit, captureRoiNorm: unit };
+  }
+
+  const cover = getCoverMapping(videoW, videoH, stageW, stageH);
+  // Original unzoomed video ROI corresponding to the aspect frame
+  const unzoomedRoiNorm = {
+    x: clamp((cover.offsetX + frameRect.x) / cover.renderedW, 0, 0.98),
+    y: clamp((cover.offsetY + frameRect.y) / cover.renderedH, 0, 0.98),
+    w: clamp(frameRect.w / cover.renderedW, 0.04, 1),
+    h: clamp(frameRect.h / cover.renderedH, 0.04, 1),
+  };
+
+  // Capture ROI includes digital zoom if active
+  const captureRoiNorm = applyDigitalZoomToRoi(unzoomedRoiNorm, getEffectiveDigitalZoom());
+
+  return { frameRect, unzoomedRoiNorm, captureRoiNorm };
+}
+
 function getProFrameLayout(stageW, stageH, videoW, videoH) {
   const baseW = stageW * 0.92;
   const baseH = Math.min(stageH * 0.72, baseW * 1.42);
@@ -370,7 +475,8 @@ function updateDetectorBadge() {
 
 function updateLensZoomHud() {
   const zoomTxt = formatZoom(state.zoom);
-  const kindTxt = state.zoomMode === 'optical' ? 'Óptico' : 'Digital';
+  const isOptical = state.zoomMode === 'optical' && state.zoom <= state.opticalMaxZoom;
+  const kindTxt = isOptical ? 'Óptico' : 'Digital';
   els.zoomReadout.textContent = zoomTxt;
 
   if (isUsingFrontCamera()) {
@@ -397,14 +503,16 @@ function renderLensControls() {
   if (isUsingFrontCamera()) {
     els.lensFallbackNote.hidden = true;
     for (const preset of DIGITAL_ZOOM_PRESETS) {
-      if (preset > state.zoomMax) continue;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'lens-btn';
-      btn.textContent = formatZoom(preset);
+      btn.textContent = preset > 1 ? `${formatZoom(preset)} Dig` : '1x';
       btn.dataset.zoomPreset = String(preset);
       btn.classList.toggle('is-active', Math.abs(state.zoom - preset) < 0.12);
-      btn.addEventListener('click', () => setZoom(preset, true));
+      btn.addEventListener('click', () => {
+        invalidateSuggestionIfActive();
+        setZoom(preset, true);
+      });
       els.lensSelector.appendChild(btn);
     }
     return;
@@ -419,10 +527,28 @@ function renderLensControls() {
       btn.textContent = lens.label;
       btn.title = `${lens.shortName} (~${lens.baseFocalMm} mm)`;
       btn.dataset.deviceId = lens.deviceId;
-      btn.classList.toggle('is-active', lens.deviceId === state.activeLens?.deviceId);
+      btn.classList.toggle('is-active', lens.deviceId === state.activeLens?.deviceId && state.zoom <= 1.1);
       btn.addEventListener('click', () => {
-        if (lens.deviceId === state.activeLens?.deviceId) return;
+        invalidateSuggestionIfActive();
+        if (lens.deviceId === state.activeLens?.deviceId) {
+          setZoom(1.0, true);
+          return;
+        }
         switchRearLens(lens);
+      });
+      els.lensSelector.appendChild(btn);
+    }
+    // Also offer 4x & 8x clearly marked digital
+    for (const digPreset of [4, 8]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lens-btn';
+      btn.textContent = `${digPreset}x Dig`;
+      btn.dataset.zoomPreset = String(digPreset);
+      btn.classList.toggle('is-active', Math.abs(state.zoom - digPreset) < 0.12);
+      btn.addEventListener('click', () => {
+        invalidateSuggestionIfActive();
+        setZoom(digPreset, true);
       });
       els.lensSelector.appendChild(btn);
     }
@@ -432,14 +558,16 @@ function renderLensControls() {
     els.lensFallbackNote.hidden = false;
 
     for (const preset of DIGITAL_ZOOM_PRESETS) {
-      if (preset > state.zoomMax) continue;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'lens-btn';
-      btn.textContent = formatZoom(preset);
+      btn.textContent = preset > 1 ? `${formatZoom(preset)} Dig` : '1x';
       btn.dataset.zoomPreset = String(preset);
       btn.classList.toggle('is-active', Math.abs(state.zoom - preset) < 0.12);
-      btn.addEventListener('click', () => setZoom(preset, true));
+      btn.addEventListener('click', () => {
+        invalidateSuggestionIfActive();
+        setZoom(preset, true);
+      });
       els.lensSelector.appendChild(btn);
     }
   }
@@ -450,6 +578,12 @@ function updatePresetActiveState() {
     const preset = Number(btn.dataset.zoomPreset);
     btn.classList.toggle('is-active', Math.abs(state.zoom - preset) < 0.12);
   }
+  for (const btn of els.lensSelector.querySelectorAll('[data-device-id]')) {
+    btn.classList.toggle(
+      'is-active',
+      btn.dataset.deviceId === state.activeLens?.deviceId && state.zoom <= 1.1
+    );
+  }
 }
 
 function inspectTrackZoom(track) {
@@ -457,7 +591,7 @@ function inspectTrackZoom(track) {
     state.zoomMode = 'digital';
     state.zoomMin = DIGITAL_ZOOM_MIN;
     state.zoomMax = DIGITAL_ZOOM_MAX;
-    state.zoomStep = 0.1;
+    state.opticalMaxZoom = 1.0;
     return;
   }
 
@@ -474,25 +608,23 @@ function inspectTrackZoom(track) {
     ) {
       state.zoomMode = 'optical';
       state.zoomMin = Math.max(DIGITAL_ZOOM_MIN, caps.zoom.min);
-      state.zoomMax = Math.min(DIGITAL_ZOOM_MAX, caps.zoom.max);
-      state.zoomStep = DIGITAL_ZOOM_STEP;
+      state.opticalMaxZoom = Math.min(DIGITAL_ZOOM_MAX, caps.zoom.max);
+      state.zoomMax = DIGITAL_ZOOM_MAX;
       return;
     }
   } catch (_err) {
-    // Fallback to digital zoom below
+    // Fallback to digital zoom
   }
 
   state.zoomMode = 'digital';
   state.zoomMin = DIGITAL_ZOOM_MIN;
   state.zoomMax = DIGITAL_ZOOM_MAX;
-  state.zoomStep = DIGITAL_ZOOM_STEP;
+  state.opticalMaxZoom = 1.0;
 }
 
 function fallbackToDigitalZoom(targetZoom) {
   state.zoomMode = 'digital';
-  state.zoomMin = DIGITAL_ZOOM_MIN;
-  state.zoomMax = DIGITAL_ZOOM_MAX;
-  state.zoomStep = DIGITAL_ZOOM_STEP;
+  state.opticalMaxZoom = 1.0;
   state.zoom = Math.round(clamp(targetZoom, DIGITAL_ZOOM_MIN, DIGITAL_ZOOM_MAX) * 100) / 100;
   els.cameraVideo.style.setProperty('--video-scale', String(state.zoom));
   updateLensZoomHud();
@@ -511,17 +643,13 @@ async function applyHardwareZoomConstraint(track, value) {
   };
 
   let applied = await tryConstraint({ advanced: [{ zoom: value }] });
-  if (!applied) {
-    applied = await tryConstraint({ zoom: value });
-  }
+  if (!applied) applied = await tryConstraint({ zoom: value });
   if (!applied) return false;
 
-  // Verify hardware zoom actually moved (iOS Safari / some Android drivers resolve without zooming)
   if (typeof track.getSettings === 'function' && value >= 1.25) {
     await new Promise((r) => setTimeout(r, 90));
     const currentZoom = track.getSettings()?.zoom;
     if (typeof currentZoom === 'number' && currentZoom <= 1.08) {
-      // Retry once with direct top-level zoom constraint before falling back to digital
       await tryConstraint({ zoom: value });
       await new Promise((r) => setTimeout(r, 90));
       const retryZoom = track.getSettings()?.zoom;
@@ -530,7 +658,6 @@ async function applyHardwareZoomConstraint(track, value) {
       }
     }
   }
-
   return true;
 }
 
@@ -538,7 +665,7 @@ function setZoom(targetZoom, persist = true) {
   const clamped = Math.round(clamp(targetZoom, state.zoomMin, state.zoomMax) * 100) / 100;
   state.zoom = clamped;
 
-  if (state.zoomMode === 'optical') {
+  if (state.zoomMode === 'optical' && clamped <= state.opticalMaxZoom) {
     els.cameraVideo.style.setProperty('--video-scale', '1');
     const track = state.stream?.getVideoTracks()?.[0];
     const now = Date.now();
@@ -562,6 +689,7 @@ function setZoom(targetZoom, persist = true) {
 }
 
 function stepZoom(deltaSign) {
+  invalidateSuggestionIfActive();
   const next = Math.round((state.zoom + deltaSign * DIGITAL_ZOOM_STEP) * 2) / 2;
   setZoom(next, true);
 }
@@ -660,7 +788,9 @@ async function startCameraStream(options = {}) {
 
   updateScoreRing(els.camRingProgress, els.camScoreValue, null, 'neutral');
   els.perfectBorder.classList.remove('is-active');
-  els.camInstructionPill.textContent = keepLoop ? 'Cambiando lente…' : 'Iniciando cámara…';
+  if (!keepLoop) {
+    resetFramedSuggestion();
+  }
 
   if (!window.isSecureContext) {
     showCameraError(
@@ -728,7 +858,6 @@ async function startCameraStream(options = {}) {
     }
 
     inspectTrackZoom(activeTrack);
-    // Always start camera at 1x, never zoomed in / at max zoom
     setZoom(1.0, false);
     syncCalibrationInputs();
     renderLensControls();
@@ -762,6 +891,175 @@ async function startCameraStream(options = {}) {
   }
 }
 
+function isInsideTargetWithHysteresis(trackBox, targetBox, wasReady) {
+  if (!trackBox || !targetBox) return false;
+  const pad = wasReady ? 0.035 : 0.0;
+  const inX =
+    trackBox.cx >= targetBox.x - pad &&
+    trackBox.cx <= targetBox.x + targetBox.w + pad;
+  const inY =
+    trackBox.cy >= targetBox.y - pad &&
+    trackBox.cy <= targetBox.y + targetBox.h + pad;
+
+  const sizeRatio = trackBox.w / Math.max(0.05, targetBox.w);
+  const sizeOk = wasReady
+    ? sizeRatio >= 0.62 && sizeRatio <= 1.52
+    : sizeRatio >= 0.72 && sizeRatio <= 1.38;
+
+  return inX && inY && sizeOk;
+}
+
+function handleFramedMobileTick(video, stageW, stageH) {
+  const isFrontCamera = state.facingMode === 'user';
+  const layout = getAspectFrameLayout(stageW, stageH, video.videoWidth, video.videoHeight);
+
+  // Always analyze on the ORIGINAL unzoomed frame inside the active aspect format!
+  const analysis = analyzeSource(video, layout.unzoomedRoiNorm, { mirrorX: isFrontCamera });
+  if (!analysis) return;
+
+  updateDetectorBadge();
+  const horizonState = horizonSensor.getState();
+
+  // Execute one-shot scan when user tapped ✦
+  if (state.framed.pendingScan) {
+    state.framed.pendingScan = false;
+    const scan = scanScene(analysis, analysis.imageData, horizonState);
+
+    if (!scan.ok) {
+      resetFramedSuggestion(scan.reason);
+    } else {
+      state.framed.scanState = 'tracking';
+      state.framed.template = extractTemplate(analysis.imageData, scan.motif);
+      state.framed.targetBox = scan.targetBox;
+      state.framed.trackedBox = scan.motif;
+      state.framed.lastTrack = { cx: scan.motif.cx, cy: scan.motif.cy, scaleRatio: 1 };
+      state.framed.label = scan.label;
+      state.framed.advice = scan.advice;
+      state.framed.readySinceMs = null;
+      state.framed.readySoundPlayed = false;
+      state.framed.invalidatedMsg = null;
+
+      els.btnDiscardScan.hidden = false;
+      els.camInstructionPill.classList.remove('is-lost', 'is-ready-framed');
+      els.camInstructionPill.textContent = 'Lleva la cruz al recuadro';
+      els.camAdviceSub.textContent = scan.advice;
+      els.camAdviceSub.hidden = false;
+    }
+  } else if (state.framed.scanState === 'tracking' || state.framed.scanState === 'ready') {
+    const track = trackTemplate(
+      analysis.imageData,
+      state.framed.template,
+      state.framed.lastTrack
+    );
+
+    if (!track.found) {
+      // Motif lost -> show message, NEVER pick another photo automatically
+      state.framed.scanState = 'lost';
+      state.framed.trackedBox = null;
+      state.framed.readySinceMs = null;
+      state.framed.readySoundPlayed = false;
+
+      els.perfectBorder.classList.remove('is-active');
+      els.camInstructionPill.classList.remove('is-ready-framed');
+      els.camInstructionPill.classList.add('is-lost');
+      els.camInstructionPill.textContent = 'Punto perdido, pulsa ✦';
+      els.camAdviceSub.hidden = true;
+    } else {
+      state.framed.trackedBox = track.box;
+      state.framed.lastTrack = {
+        cx: track.box.cx,
+        cy: track.box.cy,
+        scaleRatio: track.scaleRatio,
+      };
+
+      const wasReady = state.framed.scanState === 'ready';
+      const inside = isInsideTargetWithHysteresis(
+        track.box,
+        state.framed.targetBox,
+        wasReady
+      );
+
+      const now = Date.now();
+      if (inside) {
+        if (state.framed.readySinceMs === null) {
+          state.framed.readySinceMs = now;
+        }
+        if (now - state.framed.readySinceMs >= THRESHOLDS.readyHoldMs) {
+          state.framed.scanState = 'ready';
+          els.camInstructionPill.classList.remove('is-lost');
+          els.camInstructionPill.classList.add('is-ready-framed');
+          els.camInstructionPill.textContent = 'Listo';
+          els.perfectBorder.classList.add('is-active');
+
+          if (!state.framed.readySoundPlayed) {
+            state.framed.readySoundPlayed = true;
+            sound.playProReadyChime(); // Soft WebAudio beep, no vibration on iPhone
+          }
+        }
+      } else {
+        state.framed.readySinceMs = null;
+        state.framed.scanState = 'tracking';
+        state.framed.readySoundPlayed = false;
+        els.perfectBorder.classList.remove('is-active');
+        els.camInstructionPill.classList.remove('is-ready-framed', 'is-lost');
+        els.camInstructionPill.textContent = 'Lleva la cruz al recuadro';
+      }
+    }
+  }
+
+  // Real scene evaluation for score ring & optional breakdown drawer
+  const evaluation = evaluateFrame(analysis, horizonState, { isFrontCamera });
+  const tracked = tracker.update(evaluation, Date.now());
+  updateScoreRing(els.camRingProgress, els.camScoreValue, tracked.displayScore, tracked.color);
+
+  if (state.showCameraBreakdown) {
+    renderBreakdown(els.camBreakdownList, els.camScaleNote, tracked);
+  }
+
+  renderOverlay(els.cameraOverlay, {
+    isProMode: false,
+    frameRect: layout.frameRect,
+    horizon: horizonState,
+    isPerfectLocked: state.framed.scanState === 'ready',
+    framed: state.framed,
+  });
+}
+
+function handleProModeTick(video, stageW, stageH) {
+  const layout = getProFrameLayout(stageW, stageH, video.videoWidth, video.videoHeight);
+  const analysis = analyzeSource(video, layout.roiNorm, { mirrorX: false });
+  if (!analysis) return;
+
+  updateDetectorBadge();
+  const horizonState = horizonSensor.getState();
+  const evaluation = evaluateFrame(analysis, horizonState, { isFrontCamera: false });
+  const tracked = tracker.update(evaluation, Date.now());
+
+  updateScoreRing(els.camRingProgress, els.camScoreValue, tracked.displayScore, tracked.color);
+  els.camInstructionPill.textContent = tracked.instruction;
+  els.camInstructionPill.classList.toggle('is-perfect', tracked.isPerfectLocked);
+  els.perfectBorder.classList.toggle('is-active', tracked.isPerfectLocked);
+
+  if (state.showCameraBreakdown) {
+    renderBreakdown(els.camBreakdownList, els.camScaleNote, tracked);
+  }
+
+  renderOverlay(els.cameraOverlay, {
+    isProMode: true,
+    focalMm: state.focalMm,
+    proLensWarning: layout.lensTooLong,
+    frameRect: layout.frameRect,
+    subject: tracked.activeSubject || analysis.face,
+    ghost: tracked.ghost,
+    horizon: horizonState,
+    isPerfectLocked: tracked.isPerfectLocked,
+  });
+
+  if (tracked.shouldTriggerProAlert) {
+    sound.playProReadyChime();
+  }
+}
+
 function startLiveAnalysisLoop() {
   if (state.analysisTimer !== null) {
     clearInterval(state.analysisTimer);
@@ -769,6 +1067,7 @@ function startLiveAnalysisLoop() {
 
   state.analysisTimer = window.setInterval(() => {
     if (state.screen !== 'camera') return;
+    if (!els.editorModal.hidden) return; // Pause live loop while editing photo
     const video = els.cameraVideo;
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
 
@@ -777,118 +1076,136 @@ function startLiveAnalysisLoop() {
     const stageH = Math.round(stageRect.height);
     if (!stageW || !stageH) return;
 
-    const isProMode = state.cameraMode === 'pro';
-    const isFrontCamera = !isProMode && state.facingMode === 'user';
-
-    let frameRect;
-    let roiNorm;
-    let proLensWarning = false;
-
-    if (isProMode) {
-      const layout = getProFrameLayout(stageW, stageH, video.videoWidth, video.videoHeight);
-      frameRect = layout.frameRect;
-      roiNorm = layout.roiNorm;
-      proLensWarning = layout.lensTooLong;
+    if (state.cameraMode === 'pro') {
+      handleProModeTick(video, stageW, stageH);
     } else {
-      frameRect = { x: 0, y: 0, w: stageW, h: stageH };
-      const coverRoi = getCoverMapping(video.videoWidth, video.videoHeight, stageW, stageH).roiNorm;
-      roiNorm = applyDigitalZoomToRoi(coverRoi, getEffectiveDigitalZoom());
-    }
-
-    const analysis = analyzeSource(video, roiNorm, { mirrorX: isFrontCamera });
-    if (!analysis) return;
-
-    updateDetectorBadge();
-    const horizonState = horizonSensor.getState();
-    const evaluation = evaluateFrame(analysis, horizonState, { isFrontCamera });
-    const tracked = tracker.update(evaluation, Date.now());
-
-    updateScoreRing(els.camRingProgress, els.camScoreValue, tracked.displayScore, tracked.color);
-    els.camInstructionPill.textContent = tracked.instruction;
-    els.camInstructionPill.classList.toggle('is-perfect', tracked.isPerfectLocked);
-    els.perfectBorder.classList.toggle('is-active', tracked.isPerfectLocked);
-
-    if (state.showCameraBreakdown) {
-      renderBreakdown(els.camBreakdownList, els.camScaleNote, tracked);
-    }
-
-    renderOverlay(els.cameraOverlay, {
-      isProMode,
-      focalMm: isProMode ? state.focalMm : null,
-      proLensWarning,
-      frameRect,
-      subject: tracked.activeSubject || analysis.face,
-      ghost: tracked.ghost,
-      horizon: horizonState,
-      isPerfectLocked: tracked.isPerfectLocked,
-    });
-
-    if (tracked.justLockedPerfect) {
-      sound.vibrate([45]);
-      if (!isProMode && state.autoShutterEnabled) {
-        const now = Date.now();
-        if (now - state.lastAutoShutterMs > 2500) {
-          state.lastAutoShutterMs = now;
-          captureMobilePhoto();
-        }
-      }
-    }
-
-    if (isProMode && tracked.shouldTriggerProAlert) {
-      sound.playProReadyChime();
-      sound.vibrate([70, 50, 110]);
+      handleFramedMobileTick(video, stageW, stageH);
     }
   }, ANALYSIS_INTERVAL_MS);
 }
 
-function captureMobilePhoto() {
+function canShareFileSupported() {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return false;
+  if (typeof navigator.canShare !== 'function') return false;
+  try {
+    const dummy = new File([new Blob(['a'], { type: 'image/jpeg' })], 'test.jpg', {
+      type: 'image/jpeg',
+    });
+    return navigator.canShare({ files: [dummy] });
+  } catch (_err) {
+    return false;
+  }
+}
+
+function refreshEditorPreview() {
+  renderEditedCanvas(state.editor.sourceCanvas, els.editorCanvas, state.editor);
+}
+
+function openEditorWithCapture() {
   const video = els.cameraVideo;
   if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
 
   const stageRect = els.cameraStage.getBoundingClientRect();
-  const mapping = getCoverMapping(
-    video.videoWidth,
-    video.videoHeight,
+  const layout = getAspectFrameLayout(
     stageRect.width,
-    stageRect.height
+    stageRect.height,
+    video.videoWidth,
+    video.videoHeight
   );
-  const zoomedRoi = applyDigitalZoomToRoi(mapping.roiNorm, getEffectiveDigitalZoom());
+  const roi = layout.captureRoiNorm;
 
-  const sx = Math.round(zoomedRoi.x * video.videoWidth);
-  const sy = Math.round(zoomedRoi.y * video.videoHeight);
-  const sw = Math.max(1, Math.round(zoomedRoi.w * video.videoWidth));
-  const sh = Math.max(1, Math.round(zoomedRoi.h * video.videoHeight));
+  const sx = Math.round(roi.x * video.videoWidth);
+  const sy = Math.round(roi.y * video.videoHeight);
+  const sw = Math.max(1, Math.round(roi.w * video.videoWidth));
+  const sh = Math.max(1, Math.round(roi.h * video.videoHeight));
 
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = sw;
-  outCanvas.height = sh;
-  const ctx = outCanvas.getContext('2d');
+  const src = state.editor.sourceCanvas;
+  src.width = sw;
+  src.height = sh;
+  const ctx = src.getContext('2d', { willReadFrequently: true });
 
-  if (state.facingMode === 'user') {
+  if (isUsingFrontCamera()) {
     ctx.translate(sw, 0);
     ctx.scale(-1, 1);
   }
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
 
   sound.playShutterSound();
-  sound.vibrate([30]);
 
-  outCanvas.toBlob(
-    (blob) => {
-      if (!blob) return;
-      if (state.capturedBlobUrl) {
-        URL.revokeObjectURL(state.capturedBlobUrl);
+  // Reset editor adjustments
+  state.editor.look = 'original';
+  state.editor.brightness = 0;
+  state.editor.contrast = 0;
+  state.editor.saturation = 0;
+
+  els.editBrightness.value = '0';
+  els.editContrast.value = '0';
+  els.editSaturation.value = '0';
+  els.editBrightnessVal.textContent = '0';
+  els.editContrastVal.textContent = '0';
+  els.editSaturationVal.textContent = '0';
+
+  for (const btn of els.editorLooksBar.querySelectorAll('.look-btn')) {
+    btn.classList.toggle('is-active', btn.dataset.look === 'original');
+  }
+
+  els.editorSaveNote.textContent = canShareFileSupported()
+    ? 'Al pulsar Guardar se abrirá Compartir: elige «Guardar imagen» para guardarla en Fotos.'
+    : 'Al pulsar Guardar se descargará la foto editada en tu dispositivo.';
+
+  refreshEditorPreview();
+  els.editorModal.hidden = false;
+}
+
+async function saveEditedPhoto() {
+  els.btnEditorSave.disabled = true;
+  try {
+    const blob = await new Promise((resolve) =>
+      els.editorCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.94)
+    );
+    if (!blob) return;
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `encuadra-${stamp}.jpg`;
+    const file = new File([blob], filename, { type: 'image/jpeg' });
+
+    if (canShareFileSupported()) {
+      try {
+        await navigator.share({ files: [file], title: 'Encuadra' });
+      } catch (shareErr) {
+        if (shareErr?.name === 'AbortError') {
+          els.btnEditorSave.disabled = false;
+          return;
+        }
+        triggerBlobDownload(blob, filename);
       }
-      state.capturedBlobUrl = URL.createObjectURL(blob);
-      els.capturePreviewImg.src = state.capturedBlobUrl;
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      els.btnCaptureDownload.href = state.capturedBlobUrl;
-      els.btnCaptureDownload.download = `encuadra-${stamp}.jpg`;
-      els.captureModal.hidden = false;
-    },
-    'image/jpeg',
-    0.94
-  );
+    } else {
+      triggerBlobDownload(blob, filename);
+    }
+
+    // Update thumbnail ONLY when saved
+    if (state.thumbBlobUrl) {
+      URL.revokeObjectURL(state.thumbBlobUrl);
+    }
+    state.thumbBlobUrl = URL.createObjectURL(blob);
+    els.lastThumbImg.src = state.thumbBlobUrl;
+    els.lastThumbImg.hidden = false;
+
+    els.editorModal.hidden = true;
+  } finally {
+    els.btnEditorSave.disabled = false;
+  }
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function openCameraMode(mode) {
@@ -902,11 +1219,53 @@ function openCameraMode(mode) {
   els.camModePill.textContent = isPro ? 'Modo profesional · Zapata' : 'Modo móvil';
   els.mobileControls.hidden = isPro;
   els.proControls.hidden = !isPro;
+  els.formatBar.hidden = isPro;
   els.btnSoundToggle.hidden = !isPro;
   els.camBreakdownPanel.hidden = !state.showCameraBreakdown;
 
   setActiveScreen('camera');
   startCameraStream();
+}
+
+function buildFormatButtons() {
+  els.formatBar.innerHTML = '';
+  for (const key of Object.keys(ASPECT_FORMATS)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'format-btn';
+    btn.textContent = ASPECT_FORMATS[key].label;
+    btn.dataset.format = key;
+    btn.classList.toggle('is-active', key === state.aspectFormat);
+    btn.addEventListener('click', () => {
+      if (state.aspectFormat === key) return;
+      state.aspectFormat = key;
+      for (const child of els.formatBar.children) {
+        child.classList.toggle('is-active', child.dataset.format === key);
+      }
+      invalidateSuggestionIfActive();
+    });
+    els.formatBar.appendChild(btn);
+  }
+}
+
+function buildLookButtons() {
+  els.editorLooksBar.innerHTML = '';
+  for (const look of LOOKS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'look-btn';
+    btn.textContent = look.label;
+    btn.dataset.look = look.id;
+    btn.classList.toggle('is-active', look.id === state.editor.look);
+    btn.addEventListener('click', () => {
+      state.editor.look = look.id;
+      for (const child of els.editorLooksBar.children) {
+        child.classList.toggle('is-active', child.dataset.look === look.id);
+      }
+      refreshEditorPreview();
+    });
+    els.editorLooksBar.appendChild(btn);
+  }
 }
 
 function buildFocalButtons() {
@@ -1030,7 +1389,7 @@ function setupPinchZoom() {
   const isInteractiveTarget = (target) =>
     Boolean(
       target?.closest?.(
-        'button, input, a, .cam-top-hud, .cam-bottom-hud, .breakdown-panel, .camera-error-panel, .capture-modal'
+        'button, input, a, .cam-top-hud, .cam-bottom-hud, .breakdown-panel, .camera-error-panel, .editor-modal'
       )
     );
 
@@ -1042,6 +1401,7 @@ function setupPinchZoom() {
     (e) => {
       if (state.screen !== 'camera') return;
       if (e.touches.length === 2 && !isInteractiveTarget(e.target)) {
+        invalidateSuggestionIfActive();
         pinchStartDist = touchDist(e.touches[0], e.touches[1]);
         pinchStartZoom = state.zoom;
       }
@@ -1074,7 +1434,6 @@ function setupPinchZoom() {
   els.cameraStage.addEventListener('touchend', endPinch, { passive: true });
   els.cameraStage.addEventListener('touchcancel', endPinch, { passive: true });
 
-  // Prevent Safari iOS native page pinch gesture inside camera stage
   for (const evtName of ['gesturestart', 'gesturechange']) {
     els.cameraStage.addEventListener(
       evtName,
@@ -1123,22 +1482,49 @@ function registerEvents() {
   els.btnZoomIn.addEventListener('click', () => stepZoom(1));
 
   els.btnFlipCamera.addEventListener('click', () => {
+    invalidateSuggestionIfActive();
     state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
     startCameraStream();
   });
 
-  els.btnShutter.addEventListener('click', captureMobilePhoto);
+  els.btnShutter.addEventListener('click', openEditorWithCapture);
 
-  els.btnAutoShutter.addEventListener('click', () => {
-    state.autoShutterEnabled = !state.autoShutterEnabled;
-    els.btnAutoShutter.classList.toggle('is-active', state.autoShutterEnabled);
-    els.btnAutoShutter.setAttribute('aria-pressed', String(state.autoShutterEnabled));
+  els.btnScanScene.addEventListener('click', () => {
+    sound.unlock();
+    state.framed.pendingScan = true;
+    els.camInstructionPill.textContent = 'Escaneando escena…';
   });
 
-  els.btnCaptureClose.addEventListener('click', () => {
-    els.captureModal.hidden = true;
+  els.btnDiscardScan.addEventListener('click', () => {
+    resetFramedSuggestion();
   });
 
+  // Editor events
+  els.editBrightness.addEventListener('input', () => {
+    state.editor.brightness = Number(els.editBrightness.value);
+    els.editBrightnessVal.textContent = String(state.editor.brightness);
+    refreshEditorPreview();
+  });
+
+  els.editContrast.addEventListener('input', () => {
+    state.editor.contrast = Number(els.editContrast.value);
+    els.editContrastVal.textContent = String(state.editor.contrast);
+    refreshEditorPreview();
+  });
+
+  els.editSaturation.addEventListener('input', () => {
+    state.editor.saturation = Number(els.editSaturation.value);
+    els.editSaturationVal.textContent = String(state.editor.saturation);
+    refreshEditorPreview();
+  });
+
+  els.btnEditorDelete.addEventListener('click', () => {
+    els.editorModal.hidden = true;
+  });
+
+  els.btnEditorSave.addEventListener('click', saveEditedPhoto);
+
+  // Pro calibration events
   els.btnCalibToggle.addEventListener('click', () => {
     state.showCalibration = !state.showCalibration;
     els.calibPanel.hidden = !state.showCalibration;
@@ -1250,6 +1636,8 @@ function registerServiceWorker() {
   }
 }
 
+buildFormatButtons();
+buildLookButtons();
 buildFocalButtons();
 syncCalibrationInputs();
 renderLensControls();

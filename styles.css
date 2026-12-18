@@ -1057,3 +1057,228 @@ body.is-standalone .cam-bottom-hud {
   color: var(--muted);
   line-height: 1.4;
 }
+
+
+/* ==================== FORMATO + FLUJO FRAMED + EDITOR ==================== */
+.cam-top-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.format-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(10, 18, 36, 0.82);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+}
+
+.format-btn {
+  min-width: 38px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #CBD5E1;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.format-btn.is-active {
+  background: var(--celeste);
+  color: #041022;
+}
+
+.advice-sub {
+  max-width: min(92vw, 400px);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(10, 18, 36, 0.78);
+  color: #E2E8F0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.instruction-pill.is-ready-framed {
+  background: #FACC15;
+  border-color: #FEF08A;
+  color: #0A1224;
+  font-weight: 800;
+}
+
+.instruction-pill.is-lost {
+  background: rgba(127, 29, 29, 0.9);
+  border-color: #EF4444;
+  color: #FEE2E2;
+}
+
+.mobile-controls {
+  max-width: 440px;
+  gap: 10px;
+}
+
+.mobile-side-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.thumb-slot {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(16, 27, 51, 0.78);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.round-tool-btn--sm {
+  width: 50px;
+  height: 50px;
+  font-size: 0.95rem;
+}
+
+.round-tool-btn--scan {
+  width: 58px;
+  height: 58px;
+  border-color: rgba(250, 204, 21, 0.75);
+  background: rgba(250, 204, 21, 0.16);
+  color: #FACC15;
+}
+
+.round-tool-btn--scan span {
+  color: #FEF08A;
+}
+
+.round-tool-btn--danger {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.16);
+  color: #FCA5A5;
+}
+
+/* ==================== EDITOR REAL ==================== */
+.editor-modal {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-navy);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-shell {
+  flex: 1;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.editor-stage {
+  flex: 1;
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  background: #050914;
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.editor-canvas {
+  max-width: 100%;
+  max-height: 46dvh;
+  width: auto;
+  height: auto;
+  display: block;
+}
+
+.editor-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--bg-navy-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.editor-section-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--celeste);
+}
+
+.editor-looks-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.editor-looks-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.look-btn {
+  flex: 1;
+  min-width: 62px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  color: #CBD5E1;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.look-btn.is-active {
+  background: var(--celeste);
+  border-color: var(--celeste);
+  color: #041022;
+}
+
+.editor-adjust-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-save-note {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: #94A3B8;
+  text-align: center;
+}
+
+.btn-danger-outline {
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #FCA5A5;
+}
