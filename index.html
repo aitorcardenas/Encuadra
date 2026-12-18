@@ -127,8 +127,13 @@
 
       <!-- HUD Inferior -->
       <footer class="cam-bottom-hud">
-        <div id="cam-instruction-pill" class="instruction-pill" aria-live="polite">
-          Pulsa ✦ para escanear la escena
+        <div class="instruction-row">
+          <div id="cam-instruction-pill" class="instruction-pill" aria-live="polite">
+            Pulsa ✦ para escanear
+          </div>
+          <button id="btn-apply-zoom" type="button" class="btn-apply-zoom" hidden>
+            Aplicar
+          </button>
         </div>
         <div id="cam-advice-sub" class="advice-sub" hidden></div>
 
@@ -213,26 +218,43 @@
         </div>
 
         <div class="editor-controls">
-          <div class="editor-section-label">Looks</div>
-          <div id="editor-looks-bar" class="editor-looks-bar" role="group" aria-label="Filtros Looks"></div>
+          <div class="editor-tabs" role="tablist" aria-label="Pestañas del editor">
+            <button id="tab-looks" type="button" class="editor-tab is-active" role="tab" aria-selected="true">Looks</button>
+            <button id="tab-adjust" type="button" class="editor-tab" role="tab" aria-selected="false">Adjust</button>
+          </div>
 
-          <div class="editor-section-label">Ajustes</div>
-          <div class="editor-adjust-grid">
-            <label class="calib-row">
-              <span>Brillo</span>
-              <input id="edit-brightness" type="range" min="-50" max="50" step="1" value="0">
-              <strong id="edit-brightness-val">0</strong>
-            </label>
-            <label class="calib-row">
-              <span>Contraste</span>
-              <input id="edit-contrast" type="range" min="-50" max="50" step="1" value="0">
-              <strong id="edit-contrast-val">0</strong>
-            </label>
-            <label class="calib-row">
-              <span>Saturación</span>
-              <input id="edit-saturation" type="range" min="-50" max="50" step="1" value="0">
-              <strong id="edit-saturation-val">0</strong>
-            </label>
+          <div id="panel-looks" class="editor-tab-panel">
+            <div id="editor-looks-bar" class="editor-looks-bar" role="group" aria-label="Filtros Looks"></div>
+          </div>
+
+          <div id="panel-adjust" class="editor-tab-panel" hidden>
+            <div class="editor-adjust-grid">
+              <label class="calib-row calib-row--editor">
+                <span>Exposición</span>
+                <input id="edit-exposure" type="range" min="-50" max="50" step="1" value="0">
+                <strong id="edit-exposure-val">0</strong>
+              </label>
+              <label class="calib-row calib-row--editor">
+                <span>Contraste</span>
+                <input id="edit-contrast" type="range" min="-50" max="50" step="1" value="0">
+                <strong id="edit-contrast-val">0</strong>
+              </label>
+              <label class="calib-row calib-row--editor">
+                <span>Saturación</span>
+                <input id="edit-saturation" type="range" min="-50" max="50" step="1" value="0">
+                <strong id="edit-saturation-val">0</strong>
+              </label>
+              <label class="calib-row calib-row--editor">
+                <span>Temperatura</span>
+                <input id="edit-temperature" type="range" min="-50" max="50" step="1" value="0">
+                <strong id="edit-temperature-val">0</strong>
+              </label>
+              <label class="calib-row calib-row--editor">
+                <span>Viñeta</span>
+                <input id="edit-vignette" type="range" min="0" max="100" step="1" value="0">
+                <strong id="edit-vignette-val">0</strong>
+              </label>
+            </div>
           </div>
 
           <p id="editor-save-note" class="editor-save-note"></p>

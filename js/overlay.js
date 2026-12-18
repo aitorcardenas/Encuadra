@@ -135,11 +135,11 @@ function drawHorizonIndicator(ctx, rect, horizonState) {
 
 function drawFramedTrackingOverlay(ctx, frameRect, framed) {
   const { scanState, targetBox, trackedBox, label } = framed;
-  if (scanState !== 'tracking' && scanState !== 'ready') return;
+  if (scanState !== 'GUIANDO' && scanState !== 'ALINEADO') return;
 
-  const isReady = scanState === 'ready';
+  const isAligned = scanState === 'ALINEADO';
 
-  // 1. Fixed yellow rounded-corner destination rectangle
+  // 1. ONE fixed yellow rounded-corner destination rectangle + subject label + corner resize dots
   if (targetBox) {
     const tx = frameRect.x + targetBox.x * frameRect.w;
     const ty = frameRect.y + targetBox.y * frameRect.h;
@@ -147,84 +147,81 @@ function drawFramedTrackingOverlay(ctx, frameRect, framed) {
     const th = targetBox.h * frameRect.h;
 
     ctx.save();
-    ctx.strokeStyle = isReady ? '#22C55E' : '#FACC15';
-    ctx.lineWidth = isReady ? 3.5 : 2.5;
-    ctx.fillStyle = isReady ? 'rgba(34, 197, 94, 0.12)' : 'rgba(250, 204, 21, 0.08)';
+    ctx.strokeStyle = isAligned ? '#22C55E' : '#FACC15';
+    ctx.lineWidth = isAligned ? 3.5 : 2.5;
+    ctx.fillStyle = isAligned ? 'rgba(34, 197, 94, 0.14)' : 'rgba(250, 204, 21, 0.08)';
     ctx.beginPath();
     ctx.roundRect(tx, ty, tw, th, 16);
     ctx.fill();
     ctx.stroke();
+
+    // Subtle corner handles showing the user can drag/resize
+    ctx.fillStyle = isAligned ? '#22C55E' : '#FACC15';
+    for (const [hx, hy] of [
+      [tx + 6, ty + 6],
+      [tx + tw - 6, ty + 6],
+      [tx + tw - 6, ty + th - 6],
+      [tx + 6, ty + th - 6],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (label) {
+      ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+      const twText = ctx.measureText(label).width;
+      const lx = tx + 8;
+      const ly = Math.max(frameRect.y + 6, ty - 28);
+      ctx.fillStyle = 'rgba(10, 18, 36, 0.88)';
+      ctx.strokeStyle = isAligned ? 'rgba(34, 197, 94, 0.75)' : 'rgba(250, 204, 21, 0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(lx, ly, twText + 16, 22, 999);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isAligned ? '#86EFAC' : '#FACC15';
+      ctx.fillText(label, lx + 8, ly + 15);
+    }
     ctx.restore();
   }
 
-  // 2. Cross "+" following the real tracked motif + dashed line + measured label
+  // 2. Tracked subject cross "+" + dashed guide line to target center
   if (trackedBox) {
     const cx = frameRect.x + trackedBox.cx * frameRect.w;
     const cy = frameRect.y + trackedBox.cy * frameRect.h;
-    const crossColor = isReady ? '#22C55E' : '#FFFFFF';
+    const crossColor = isAligned ? '#22C55E' : '#FFFFFF';
+
+    if (targetBox && !isAligned) {
+      const tcx = frameRect.x + targetBox.cx * frameRect.w;
+      const tcy = frameRect.y + targetBox.cy * frameRect.h;
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(tcx, tcy);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.strokeStyle = crossColor;
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx - 12, cy);
-    ctx.lineTo(cx + 12, cy);
-    ctx.moveTo(cx, cy - 12);
-    ctx.lineTo(cx, cy + 12);
+    ctx.moveTo(cx - 11, cy);
+    ctx.lineTo(cx + 11, cy);
+    ctx.moveTo(cx, cy - 11);
+    ctx.lineTo(cx, cy + 11);
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(cx, cy, 4, 0, Math.PI * 2);
-    ctx.fillStyle = isReady ? '#22C55E' : '#FACC15';
+    ctx.fillStyle = isAligned ? '#22C55E' : '#FACC15';
     ctx.fill();
     ctx.restore();
-
-    if (label) {
-      const placeLeft = cx > frameRect.x + frameRect.w * 0.52;
-      const placeAbove = cy > frameRect.y + frameRect.h * 0.25;
-      const arrowGlyph = placeLeft
-        ? placeAbove ? '↘' : '↗'
-        : placeAbove ? '↙' : '↖';
-      const fullLabel = `${label} ${arrowGlyph}`;
-
-      ctx.save();
-      ctx.font = '700 12px system-ui, -apple-system, sans-serif';
-      const textW = ctx.measureText(fullLabel).width;
-      const pillW = textW + 18;
-      const pillH = 26;
-
-      const pillX = placeLeft
-        ? Math.max(frameRect.x + 8, cx - pillW - 22)
-        : Math.min(frameRect.x + frameRect.w - pillW - 8, cx + 22);
-      const pillY = placeAbove
-        ? Math.max(frameRect.y + 8, cy - pillH - 22)
-        : Math.min(frameRect.y + frameRect.h - pillH - 8, cy + 22);
-
-      const anchorX = placeLeft ? pillX + pillW : pillX;
-      const anchorY = pillY + pillH / 2;
-
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(anchorX, anchorY);
-      ctx.lineTo(cx, cy);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(10, 18, 36, 0.88)';
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#FACC15';
-      ctx.fillText(fullLabel, pillX + 9, pillY + 17);
-      ctx.restore();
-    }
   }
 }
 
@@ -269,11 +266,9 @@ export function renderOverlay(canvas, state) {
     ctx.restore();
   }
 
-  // Framed on-demand flow in Mobile Mode
+  // Mobile 5-state machine: REPOSO = clean camera, ESCANEANDO = scanning, GUIANDO / ALINEADO = yellow frame + cross
   if (state.framed) {
-    if (state.framed.scanState === 'tracking' || state.framed.scanState === 'ready') {
-      drawRuleOfThirds(ctx, frameRect);
-      drawHorizonIndicator(ctx, frameRect, state.horizon);
+    if (state.framed.scanState === 'GUIANDO' || state.framed.scanState === 'ALINEADO') {
       drawFramedTrackingOverlay(ctx, frameRect, state.framed);
     }
     return;

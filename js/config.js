@@ -28,10 +28,10 @@ export const ASPECT_FORMATS = Object.freeze({
 
 export const LOOKS = Object.freeze([
   { id: 'original', label: 'Original' },
-  { id: 'cine', label: 'CINE' },
-  { id: 'honey', label: 'HONEY' },
-  { id: 'sienna', label: 'SIENNA' },
-  { id: 'arco', label: 'ARCO' },
+  { id: 'estadio', label: 'Estadio' },
+  { id: 'amanecer', label: 'Amanecer' },
+  { id: 'azul', label: 'Azul' },
+  { id: 'contraste', label: 'Contraste' },
 ]);
 
 export const FOCAL_LENGTHS = Object.freeze([24, 35, 50, 85, 135]);

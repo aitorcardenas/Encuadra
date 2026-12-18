@@ -77,24 +77,27 @@ const state = {
   testObjectUrl: null,
   thumbBlobUrl: null,
   framed: {
-    scanState: 'idle', // 'idle' | 'tracking' | 'ready' | 'lost'
+    scanState: 'REPOSO', // 'REPOSO' | 'ESCANEANDO' | 'GUIANDO' | 'ALINEADO' | 'EDITOR'
     template: null,
     targetBox: null,
     trackedBox: null,
     lastTrack: null,
+    suggestedZoom: 1.0,
     label: '',
     advice: '',
-    readySinceMs: null,
-    readySoundPlayed: false,
-    pendingScan: false,
-    invalidatedMsg: null,
+    lost: false,
+    alignedSinceMs: null,
+    alignedSoundPlayed: false,
   },
   editor: {
     sourceCanvas: document.createElement('canvas'),
+    activeTab: 'looks', // 'looks' | 'adjust'
     look: 'original',
-    brightness: 0,
+    exposure: 0,
     contrast: 0,
     saturation: 0,
+    temperature: 0,
+    vignette: 0,
   },
 };
 
@@ -140,6 +143,7 @@ const els = {
   camBreakdownList: document.getElementById('cam-breakdown-list'),
   camScaleNote: document.getElementById('cam-scale-note'),
   camInstructionPill: document.getElementById('cam-instruction-pill'),
+  btnApplyZoom: document.getElementById('btn-apply-zoom'),
   camAdviceSub: document.getElementById('cam-advice-sub'),
 
   lensZoomDock: document.getElementById('lens-zoom-dock'),
@@ -169,13 +173,21 @@ const els = {
 
   editorModal: document.getElementById('editor-modal'),
   editorCanvas: document.getElementById('editor-canvas'),
+  tabLooks: document.getElementById('tab-looks'),
+  tabAdjust: document.getElementById('tab-adjust'),
+  panelLooks: document.getElementById('panel-looks'),
+  panelAdjust: document.getElementById('panel-adjust'),
   editorLooksBar: document.getElementById('editor-looks-bar'),
-  editBrightness: document.getElementById('edit-brightness'),
+  editExposure: document.getElementById('edit-exposure'),
   editContrast: document.getElementById('edit-contrast'),
   editSaturation: document.getElementById('edit-saturation'),
-  editBrightnessVal: document.getElementById('edit-brightness-val'),
+  editTemperature: document.getElementById('edit-temperature'),
+  editVignette: document.getElementById('edit-vignette'),
+  editExposureVal: document.getElementById('edit-exposure-val'),
   editContrastVal: document.getElementById('edit-contrast-val'),
   editSaturationVal: document.getElementById('edit-saturation-val'),
+  editTemperatureVal: document.getElementById('edit-temperature-val'),
+  editVignetteVal: document.getElementById('edit-vignette-val'),
   editorSaveNote: document.getElementById('editor-save-note'),
   btnEditorDelete: document.getElementById('btn-editor-delete'),
   btnEditorSave: document.getElementById('btn-editor-save'),
@@ -251,41 +263,41 @@ function setActiveScreen(name) {
   els.screenTest.classList.toggle('active', name === 'test');
 }
 
-function resetFramedSuggestion(reasonMsg = null) {
-  state.framed.scanState = 'idle';
+function enterReposoState(customMsg = null) {
+  state.framed.scanState = 'REPOSO';
   state.framed.template = null;
   state.framed.targetBox = null;
   state.framed.trackedBox = null;
   state.framed.lastTrack = null;
+  state.framed.suggestedZoom = 1.0;
   state.framed.label = '';
   state.framed.advice = '';
-  state.framed.readySinceMs = null;
-  state.framed.readySoundPlayed = false;
-  state.framed.pendingScan = false;
-  state.framed.invalidatedMsg = reasonMsg;
+  state.framed.lost = false;
+  state.framed.alignedSinceMs = null;
+  state.framed.alignedSoundPlayed = false;
 
   els.btnDiscardScan.hidden = true;
+  els.btnApplyZoom.hidden = true;
+  els.btnShutter.classList.remove('is-aligned');
   els.perfectBorder.classList.remove('is-active');
   els.camInstructionPill.classList.remove('is-ready-framed', 'is-lost', 'is-perfect');
   els.camAdviceSub.hidden = true;
 
   if (state.cameraMode === 'mobile') {
-    els.camInstructionPill.textContent = reasonMsg || 'Pulsa ✦ para escanear la escena';
+    els.camInstructionPill.textContent = customMsg || 'Pulsa ✦ para escanear';
+    renderCleanMobileOverlay();
   }
 }
 
 function invalidateSuggestionIfActive() {
-  if (state.cameraMode === 'mobile' && state.framed.scanState !== 'idle') {
-    resetFramedSuggestion('Configuración cambiada, pulsa ✦ para escanear');
+  if (state.cameraMode === 'mobile' && state.framed.scanState !== 'REPOSO') {
+    enterReposoState('Configuración cambiada, pulsa ✦');
   }
 }
 
-/**
- * Computes how a video element with object-fit: cover maps its intrinsic pixels onto the CSS stage.
- */
 function getCoverMapping(videoW, videoH, stageW, stageH) {
   if (!videoW || !videoH || !stageW || !stageH) {
-    return { scale: 1, offsetX: 0, offsetY: 0, roiNorm: { x: 0, y: 0, w: 1, h: 1 } };
+    return { scale: 1, offsetX: 0, offsetY: 0, renderedW: stageW, renderedH: stageH, roiNorm: { x: 0, y: 0, w: 1, h: 1 } };
   }
   const scale = Math.max(stageW / videoW, stageH / videoH);
   const renderedW = videoW * scale;
@@ -308,10 +320,6 @@ function getCoverMapping(videoW, videoH, stageW, stageH) {
   };
 }
 
-/**
- * Computes the active format frame (3:4, 4:5, 1:1, 16:9) inside the stage,
- * returning both unzoomed analysis ROI (always original frame) and zoomed capture ROI.
- */
 function getAspectFrameLayout(stageW, stageH, videoW, videoH) {
   const format = ASPECT_FORMATS[state.aspectFormat] || ASPECT_FORMATS['3:4'];
   const targetRatio = format.ratio;
@@ -339,7 +347,6 @@ function getAspectFrameLayout(stageW, stageH, videoW, videoH) {
   }
 
   const cover = getCoverMapping(videoW, videoH, stageW, stageH);
-  // Original unzoomed video ROI corresponding to the aspect frame
   const unzoomedRoiNorm = {
     x: clamp((cover.offsetX + frameRect.x) / cover.renderedW, 0, 0.98),
     y: clamp((cover.offsetY + frameRect.y) / cover.renderedH, 0, 0.98),
@@ -347,9 +354,7 @@ function getAspectFrameLayout(stageW, stageH, videoW, videoH) {
     h: clamp(frameRect.h / cover.renderedH, 0.04, 1),
   };
 
-  // Capture ROI includes digital zoom if active
   const captureRoiNorm = applyDigitalZoomToRoi(unzoomedRoiNorm, getEffectiveDigitalZoom());
-
   return { frameRect, unzoomedRoiNorm, captureRoiNorm };
 }
 
@@ -389,6 +394,22 @@ function getProFrameLayout(stageW, stageH, videoW, videoH) {
   };
 
   return { frameRect, roiNorm, lensTooLong };
+}
+
+function renderCleanMobileOverlay() {
+  const stageRect = els.cameraStage.getBoundingClientRect();
+  if (!stageRect.width || !stageRect.height) return;
+  const layout = getAspectFrameLayout(
+    stageRect.width,
+    stageRect.height,
+    els.cameraVideo.videoWidth,
+    els.cameraVideo.videoHeight
+  );
+  renderOverlay(els.cameraOverlay, {
+    isProMode: false,
+    frameRect: layout.frameRect,
+    framed: state.framed,
+  });
 }
 
 function updateScoreRing(ringEl, valueEl, score, color) {
@@ -538,7 +559,6 @@ function renderLensControls() {
       });
       els.lensSelector.appendChild(btn);
     }
-    // Also offer 4x & 8x clearly marked digital
     for (const digPreset of [4, 8]) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -613,7 +633,7 @@ function inspectTrackZoom(track) {
       return;
     }
   } catch (_err) {
-    // Fallback to digital zoom
+    // Fallback to digital
   }
 
   state.zoomMode = 'digital';
@@ -787,9 +807,8 @@ async function startCameraStream(options = {}) {
   tracker.reset();
 
   updateScoreRing(els.camRingProgress, els.camScoreValue, null, 'neutral');
-  els.perfectBorder.classList.remove('is-active');
   if (!keepLoop) {
-    resetFramedSuggestion();
+    enterReposoState();
   }
 
   if (!window.isSecureContext) {
@@ -891,9 +910,81 @@ async function startCameraStream(options = {}) {
   }
 }
 
-function isInsideTargetWithHysteresis(trackBox, targetBox, wasReady) {
+/**
+ * STATE 2 (ESCANEANDO): Runs ONE single scan on a reduced frame (max ~1s), then transitions to GUIANDO.
+ */
+async function triggerOneShotScan(customTargetBox = null) {
+  if (state.cameraMode !== 'mobile') return;
+  const video = els.cameraVideo;
+  if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+
+  sound.unlock();
+  state.framed.scanState = 'ESCANEANDO';
+  els.camInstructionPill.classList.remove('is-ready-framed', 'is-lost');
+  els.camInstructionPill.textContent = 'Buscando tu encuadre...';
+  els.camAdviceSub.hidden = true;
+  els.btnApplyZoom.hidden = true;
+  els.btnShutter.classList.remove('is-aligned');
+  els.perfectBorder.classList.remove('is-active');
+
+  // Ensure detector is ready if possible (capped at ~1s so scan never hangs)
+  if (getDetectorStatus() === 'idle' || getDetectorStatus() === 'loading') {
+    await Promise.race([
+      initFaceDetector().catch(() => {}),
+      new Promise((r) => setTimeout(r, 900)),
+    ]);
+  }
+  updateDetectorBadge();
+
+  const stageRect = els.cameraStage.getBoundingClientRect();
+  const layout = getAspectFrameLayout(
+    stageRect.width,
+    stageRect.height,
+    video.videoWidth,
+    video.videoHeight
+  );
+  const isFrontCamera = state.facingMode === 'user';
+
+  // Single-frame capture & analysis on original unzoomed frame
+  const analysis = analyzeSource(video, layout.unzoomedRoiNorm, { mirrorX: isFrontCamera });
+  if (!analysis) {
+    enterReposoState('No se pudo leer la imagen, pulsa ✦');
+    return;
+  }
+
+  const scan = scanScene(analysis, analysis.imageData, { maxZoom: state.zoomMax });
+  if (!scan.ok) {
+    enterReposoState(scan.reason);
+    return;
+  }
+
+  // Transition to GUIANDO with LOCKED target frame, motif template, and advice
+  state.framed.scanState = 'GUIANDO';
+  state.framed.template = extractTemplate(analysis.imageData, scan.motif);
+  state.framed.targetBox = customTargetBox || scan.targetBox;
+  state.framed.trackedBox = scan.motif;
+  state.framed.lastTrack = { cx: scan.motif.cx, cy: scan.motif.cy, scaleRatio: 1 };
+  state.framed.suggestedZoom = scan.suggestedZoom;
+  state.framed.label = scan.label;
+  state.framed.advice = scan.advice;
+  state.framed.lost = false;
+  state.framed.alignedSinceMs = null;
+  state.framed.alignedSoundPlayed = false;
+
+  els.btnDiscardScan.hidden = false;
+  els.camAdviceSub.textContent = scan.advice;
+  els.camAdviceSub.hidden = false;
+
+  renderOverlay(els.cameraOverlay, {
+    isProMode: false,
+    frameRect: layout.frameRect,
+    framed: state.framed,
+  });
+}
+
+function isInsideTargetWithHysteresis(trackBox, targetBox, wasAligned) {
   if (!trackBox || !targetBox) return false;
-  const pad = wasReady ? 0.035 : 0.0;
+  const pad = wasAligned ? 0.04 : 0.0;
   const inX =
     trackBox.cx >= targetBox.x - pad &&
     trackBox.cx <= targetBox.x + targetBox.w + pad;
@@ -902,125 +993,137 @@ function isInsideTargetWithHysteresis(trackBox, targetBox, wasReady) {
     trackBox.cy <= targetBox.y + targetBox.h + pad;
 
   const sizeRatio = trackBox.w / Math.max(0.05, targetBox.w);
-  const sizeOk = wasReady
-    ? sizeRatio >= 0.62 && sizeRatio <= 1.52
+  const sizeOk = wasAligned
+    ? sizeRatio >= 0.60 && sizeRatio <= 1.55
     : sizeRatio >= 0.72 && sizeRatio <= 1.38;
 
   return inX && inY && sizeOk;
 }
 
-function handleFramedMobileTick(video, stageW, stageH) {
-  const isFrontCamera = state.facingMode === 'user';
-  const layout = getAspectFrameLayout(stageW, stageH, video.videoWidth, video.videoHeight);
+function computeWideDeadzoneInstruction(trackBox, targetBox, isFrontCamera) {
+  // Suggest zoom if scanner recommended zoom and current zoom differs noticeably
+  if (
+    state.framed.suggestedZoom >= 1.5 &&
+    Math.abs(state.zoom - state.framed.suggestedZoom) >= 0.45
+  ) {
+    els.btnApplyZoom.textContent = `Aplicar ${formatZoom(state.framed.suggestedZoom)}`;
+    els.btnApplyZoom.hidden = false;
+    return `Zoom ${formatZoom(state.framed.suggestedZoom)}`;
+  }
 
-  // Always analyze on the ORIGINAL unzoomed frame inside the active aspect format!
+  els.btnApplyZoom.hidden = true;
+
+  const dx = targetBox.cx - trackBox.cx;
+  const dy = targetBox.cy - trackBox.cy;
+  const deadzone = 0.065; // Wide deadzone to prevent dizzy flickering
+
+  if (Math.abs(dx) > Math.abs(dy) * 1.15 && Math.abs(dx) > deadzone) {
+    const moveLeft = isFrontCamera ? dx < 0 : dx > 0;
+    return moveLeft ? 'Muévete a la izquierda' : 'Muévete a la derecha';
+  }
+  if (Math.abs(dy) > deadzone) {
+    return dy > 0 ? 'Sube el móvil' : 'Baja el móvil';
+  }
+
+  const sizeRatio = trackBox.w / Math.max(0.05, targetBox.w);
+  if (sizeRatio < 0.72) return 'Acércate';
+  if (sizeRatio > 1.38) return 'Aléjate';
+
+  return 'Mantén el pulso';
+}
+
+function handleMobileStateTick(video, stageW, stageH) {
+  const layout = getAspectFrameLayout(stageW, stageH, video.videoWidth, video.videoHeight);
+  const scanState = state.framed.scanState;
+
+  // STATE 1 (REPOSO) or STATE 2 (ESCANEANDO) or STATE 5 (EDITOR): NO continuous analysis!
+  if (scanState === 'REPOSO' || scanState === 'ESCANEANDO' || scanState === 'EDITOR') {
+    renderOverlay(els.cameraOverlay, {
+      isProMode: false,
+      frameRect: layout.frameRect,
+      framed: state.framed,
+    });
+    return;
+  }
+
+  // STATE 3 (GUIANDO) & STATE 4 (ALINEADO): Track ONLY the locked template (no re-detection!)
+  const isFrontCamera = state.facingMode === 'user';
   const analysis = analyzeSource(video, layout.unzoomedRoiNorm, { mirrorX: isFrontCamera });
   if (!analysis) return;
 
-  updateDetectorBadge();
-  const horizonState = horizonSensor.getState();
+  const track = trackTemplate(
+    analysis.imageData,
+    state.framed.template,
+    state.framed.lastTrack
+  );
 
-  // Execute one-shot scan when user tapped ✦
-  if (state.framed.pendingScan) {
-    state.framed.pendingScan = false;
-    const scan = scanScene(analysis, analysis.imageData, horizonState);
+  if (!track.found) {
+    state.framed.lost = true;
+    state.framed.trackedBox = null;
+    state.framed.alignedSinceMs = null;
+    state.framed.alignedSoundPlayed = false;
+    state.framed.scanState = 'GUIANDO';
 
-    if (!scan.ok) {
-      resetFramedSuggestion(scan.reason);
-    } else {
-      state.framed.scanState = 'tracking';
-      state.framed.template = extractTemplate(analysis.imageData, scan.motif);
-      state.framed.targetBox = scan.targetBox;
-      state.framed.trackedBox = scan.motif;
-      state.framed.lastTrack = { cx: scan.motif.cx, cy: scan.motif.cy, scaleRatio: 1 };
-      state.framed.label = scan.label;
-      state.framed.advice = scan.advice;
-      state.framed.readySinceMs = null;
-      state.framed.readySoundPlayed = false;
-      state.framed.invalidatedMsg = null;
+    els.btnApplyZoom.hidden = true;
+    els.btnShutter.classList.remove('is-aligned');
+    els.perfectBorder.classList.remove('is-active');
+    els.camInstructionPill.classList.remove('is-ready-framed');
+    els.camInstructionPill.classList.add('is-lost');
+    els.camInstructionPill.textContent = 'Motivo perdido, pulsa ✦';
+  } else {
+    state.framed.lost = false;
+    state.framed.trackedBox = track.box;
+    state.framed.lastTrack = {
+      cx: track.box.cx,
+      cy: track.box.cy,
+      scaleRatio: track.scaleRatio,
+    };
 
-      els.btnDiscardScan.hidden = false;
-      els.camInstructionPill.classList.remove('is-lost', 'is-ready-framed');
-      els.camInstructionPill.textContent = 'Lleva la cruz al recuadro';
-      els.camAdviceSub.textContent = scan.advice;
-      els.camAdviceSub.hidden = false;
-    }
-  } else if (state.framed.scanState === 'tracking' || state.framed.scanState === 'ready') {
-    const track = trackTemplate(
-      analysis.imageData,
-      state.framed.template,
-      state.framed.lastTrack
+    const wasAligned = state.framed.scanState === 'ALINEADO';
+    const inside = isInsideTargetWithHysteresis(
+      track.box,
+      state.framed.targetBox,
+      wasAligned
     );
 
-    if (!track.found) {
-      // Motif lost -> show message, NEVER pick another photo automatically
-      state.framed.scanState = 'lost';
-      state.framed.trackedBox = null;
-      state.framed.readySinceMs = null;
-      state.framed.readySoundPlayed = false;
+    const now = Date.now();
+    if (inside) {
+      if (state.framed.alignedSinceMs === null) {
+        state.framed.alignedSinceMs = now;
+      }
+      if (now - state.framed.alignedSinceMs >= THRESHOLDS.readyHoldMs) {
+        state.framed.scanState = 'ALINEADO';
+        els.btnApplyZoom.hidden = true;
+        els.btnShutter.classList.add('is-aligned');
+        els.perfectBorder.classList.add('is-active');
+        els.camInstructionPill.classList.remove('is-lost');
+        els.camInstructionPill.classList.add('is-ready-framed');
+        els.camInstructionPill.textContent = 'Listo';
 
-      els.perfectBorder.classList.remove('is-active');
-      els.camInstructionPill.classList.remove('is-ready-framed');
-      els.camInstructionPill.classList.add('is-lost');
-      els.camInstructionPill.textContent = 'Punto perdido, pulsa ✦';
-      els.camAdviceSub.hidden = true;
+        if (!state.framed.alignedSoundPlayed) {
+          state.framed.alignedSoundPlayed = true;
+          sound.playProReadyChime();
+        }
+      }
     } else {
-      state.framed.trackedBox = track.box;
-      state.framed.lastTrack = {
-        cx: track.box.cx,
-        cy: track.box.cy,
-        scaleRatio: track.scaleRatio,
-      };
+      state.framed.alignedSinceMs = null;
+      state.framed.alignedSoundPlayed = false;
+      state.framed.scanState = 'GUIANDO';
 
-      const wasReady = state.framed.scanState === 'ready';
-      const inside = isInsideTargetWithHysteresis(
+      els.btnShutter.classList.remove('is-aligned');
+      els.perfectBorder.classList.remove('is-active');
+      els.camInstructionPill.classList.remove('is-ready-framed', 'is-lost');
+      els.camInstructionPill.textContent = computeWideDeadzoneInstruction(
         track.box,
         state.framed.targetBox,
-        wasReady
+        isFrontCamera
       );
-
-      const now = Date.now();
-      if (inside) {
-        if (state.framed.readySinceMs === null) {
-          state.framed.readySinceMs = now;
-        }
-        if (now - state.framed.readySinceMs >= THRESHOLDS.readyHoldMs) {
-          state.framed.scanState = 'ready';
-          els.camInstructionPill.classList.remove('is-lost');
-          els.camInstructionPill.classList.add('is-ready-framed');
-          els.camInstructionPill.textContent = 'Listo';
-          els.perfectBorder.classList.add('is-active');
-
-          if (!state.framed.readySoundPlayed) {
-            state.framed.readySoundPlayed = true;
-            sound.playProReadyChime(); // Soft WebAudio beep, no vibration on iPhone
-          }
-        }
-      } else {
-        state.framed.readySinceMs = null;
-        state.framed.scanState = 'tracking';
-        state.framed.readySoundPlayed = false;
-        els.perfectBorder.classList.remove('is-active');
-        els.camInstructionPill.classList.remove('is-ready-framed', 'is-lost');
-        els.camInstructionPill.textContent = 'Lleva la cruz al recuadro';
-      }
     }
-  }
-
-  // Real scene evaluation for score ring & optional breakdown drawer
-  const evaluation = evaluateFrame(analysis, horizonState, { isFrontCamera });
-  const tracked = tracker.update(evaluation, Date.now());
-  updateScoreRing(els.camRingProgress, els.camScoreValue, tracked.displayScore, tracked.color);
-
-  if (state.showCameraBreakdown) {
-    renderBreakdown(els.camBreakdownList, els.camScaleNote, tracked);
   }
 
   renderOverlay(els.cameraOverlay, {
     isProMode: false,
     frameRect: layout.frameRect,
-    horizon: horizonState,
-    isPerfectLocked: state.framed.scanState === 'ready',
     framed: state.framed,
   });
 }
@@ -1067,7 +1170,7 @@ function startLiveAnalysisLoop() {
 
   state.analysisTimer = window.setInterval(() => {
     if (state.screen !== 'camera') return;
-    if (!els.editorModal.hidden) return; // Pause live loop while editing photo
+    if (!els.editorModal.hidden) return;
     const video = els.cameraVideo;
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
 
@@ -1079,7 +1182,7 @@ function startLiveAnalysisLoop() {
     if (state.cameraMode === 'pro') {
       handleProModeTick(video, stageW, stageH);
     } else {
-      handleFramedMobileTick(video, stageW, stageH);
+      handleMobileStateTick(video, stageW, stageH);
     }
   }, ANALYSIS_INTERVAL_MS);
 }
@@ -1101,9 +1204,22 @@ function refreshEditorPreview() {
   renderEditedCanvas(state.editor.sourceCanvas, els.editorCanvas, state.editor);
 }
 
+function setEditorTab(tabName) {
+  state.editor.activeTab = tabName;
+  const isLooks = tabName === 'looks';
+  els.tabLooks.classList.toggle('is-active', isLooks);
+  els.tabAdjust.classList.toggle('is-active', !isLooks);
+  els.tabLooks.setAttribute('aria-selected', String(isLooks));
+  els.tabAdjust.setAttribute('aria-selected', String(!isLooks));
+  els.panelLooks.hidden = !isLooks;
+  els.panelAdjust.hidden = isLooks;
+}
+
 function openEditorWithCapture() {
   const video = els.cameraVideo;
   if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+
+  state.framed.scanState = 'EDITOR';
 
   const stageRect = els.cameraStage.getBoundingClientRect();
   const layout = getAspectFrameLayout(
@@ -1134,20 +1250,28 @@ function openEditorWithCapture() {
 
   // Reset editor adjustments
   state.editor.look = 'original';
-  state.editor.brightness = 0;
+  state.editor.exposure = 0;
   state.editor.contrast = 0;
   state.editor.saturation = 0;
+  state.editor.temperature = 0;
+  state.editor.vignette = 0;
 
-  els.editBrightness.value = '0';
+  els.editExposure.value = '0';
   els.editContrast.value = '0';
   els.editSaturation.value = '0';
-  els.editBrightnessVal.textContent = '0';
+  els.editTemperature.value = '0';
+  els.editVignette.value = '0';
+  els.editExposureVal.textContent = '0';
   els.editContrastVal.textContent = '0';
   els.editSaturationVal.textContent = '0';
+  els.editTemperatureVal.textContent = '0';
+  els.editVignetteVal.textContent = '0';
 
   for (const btn of els.editorLooksBar.querySelectorAll('.look-btn')) {
     btn.classList.toggle('is-active', btn.dataset.look === 'original');
   }
+
+  setEditorTab('looks');
 
   els.editorSaveNote.textContent = canShareFileSupported()
     ? 'Al pulsar Guardar se abrirá Compartir: elige «Guardar imagen» para guardarla en Fotos.'
@@ -1183,7 +1307,6 @@ async function saveEditedPhoto() {
       triggerBlobDownload(blob, filename);
     }
 
-    // Update thumbnail ONLY when saved
     if (state.thumbBlobUrl) {
       URL.revokeObjectURL(state.thumbBlobUrl);
     }
@@ -1192,6 +1315,7 @@ async function saveEditedPhoto() {
     els.lastThumbImg.hidden = false;
 
     els.editorModal.hidden = true;
+    enterReposoState();
   } finally {
     els.btnEditorSave.disabled = false;
   }
@@ -1221,7 +1345,9 @@ function openCameraMode(mode) {
   els.proControls.hidden = !isPro;
   els.formatBar.hidden = isPro;
   els.btnSoundToggle.hidden = !isPro;
-  els.camBreakdownPanel.hidden = !state.showCameraBreakdown;
+  // Clean Mobile Mode REPOSO: no score ring, no breakdown drawer
+  els.camScoreBtn.hidden = !isPro;
+  els.camBreakdownPanel.hidden = !isPro || !state.showCameraBreakdown;
 
   setActiveScreen('camera');
   startCameraStream();
@@ -1243,6 +1369,7 @@ function buildFormatButtons() {
         child.classList.toggle('is-active', child.dataset.format === key);
       }
       invalidateSuggestionIfActive();
+      renderCleanMobileOverlay();
     });
     els.formatBar.appendChild(btn);
   }
@@ -1382,9 +1509,20 @@ function openTestMode() {
   loadTestSample(state.testSampleKey);
 }
 
-function setupPinchZoom() {
-  let pinchStartDist = null;
+/**
+ * Interactive stage gestures:
+ * - 1-finger drag inside yellow targetBox: move targetBox
+ * - 1-finger drag outside targetBox (in GUIANDO/ALINEADO or REPOSO): draw custom targetBox
+ * - 2-finger pinch inside targetBox: resize targetBox; outside: zoom camera
+ */
+function setupStageGestures() {
+  let dragMode = null; // 'move-box' | 'draw-box' | null
+  let dragStartNorm = null;
+  let boxAtStart = null;
+  let pinchMode = null; // 'resize-box' | 'zoom' | null
+  let pinchStartDist = 0;
   let pinchStartZoom = 1;
+  let pinchStartBox = null;
 
   const isInteractiveTarget = (target) =>
     Boolean(
@@ -1393,17 +1531,69 @@ function setupPinchZoom() {
       )
     );
 
+  const getFrameNormPoint = (clientX, clientY) => {
+    const stageRect = els.cameraStage.getBoundingClientRect();
+    const layout = getAspectFrameLayout(
+      stageRect.width,
+      stageRect.height,
+      els.cameraVideo.videoWidth,
+      els.cameraVideo.videoHeight
+    );
+    const fr = layout.frameRect;
+    return {
+      nx: clamp((clientX - stageRect.left - fr.x) / Math.max(1, fr.w), 0.02, 0.98),
+      ny: clamp((clientY - stageRect.top - fr.y) / Math.max(1, fr.h), 0.02, 0.98),
+      frameRect: fr,
+    };
+  };
+
+  const isPointInBox = (nx, ny, box) =>
+    Boolean(box && nx >= box.x && nx <= box.x + box.w && ny >= box.y && ny <= box.y + box.h);
+
   const touchDist = (t1, t2) =>
     Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
   els.cameraStage.addEventListener(
     'touchstart',
     (e) => {
-      if (state.screen !== 'camera') return;
-      if (e.touches.length === 2 && !isInteractiveTarget(e.target)) {
-        invalidateSuggestionIfActive();
+      if (state.screen !== 'camera' || isInteractiveTarget(e.target)) return;
+
+      if (e.touches.length === 2) {
+        dragMode = null;
         pinchStartDist = touchDist(e.touches[0], e.touches[1]);
-        pinchStartZoom = state.zoom;
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const pt = getFrameNormPoint(midX, midY);
+
+        if (
+          state.cameraMode === 'mobile' &&
+          (state.framed.scanState === 'GUIANDO' || state.framed.scanState === 'ALINEADO') &&
+          isPointInBox(pt.nx, pt.ny, state.framed.targetBox)
+        ) {
+          pinchMode = 'resize-box';
+          pinchStartBox = { ...state.framed.targetBox };
+        } else {
+          pinchMode = 'zoom';
+          pinchStartZoom = state.zoom;
+          invalidateSuggestionIfActive();
+        }
+        return;
+      }
+
+      if (e.touches.length === 1 && state.cameraMode === 'mobile') {
+        const t = e.touches[0];
+        const pt = getFrameNormPoint(t.clientX, t.clientY);
+        dragStartNorm = pt;
+        if (
+          (state.framed.scanState === 'GUIANDO' || state.framed.scanState === 'ALINEADO') &&
+          isPointInBox(pt.nx, pt.ny, state.framed.targetBox)
+        ) {
+          dragMode = 'move-box';
+          boxAtStart = { ...state.framed.targetBox };
+        } else {
+          dragMode = 'draw-box';
+          boxAtStart = null;
+        }
       }
     },
     { passive: false }
@@ -1412,27 +1602,92 @@ function setupPinchZoom() {
   els.cameraStage.addEventListener(
     'touchmove',
     (e) => {
-      if (state.screen !== 'camera' || pinchStartDist === null) return;
-      if (e.touches.length === 2) {
+      if (state.screen !== 'camera') return;
+
+      if (e.touches.length === 2 && pinchMode) {
         e.preventDefault();
         const dist = touchDist(e.touches[0], e.touches[1]);
-        if (pinchStartDist > 10) {
-          setZoom(pinchStartZoom * (dist / pinchStartDist), false);
+        if (pinchStartDist <= 10) return;
+        const scale = dist / pinchStartDist;
+
+        if (pinchMode === 'zoom') {
+          setZoom(pinchStartZoom * scale, false);
+        } else if (pinchMode === 'resize-box' && pinchStartBox) {
+          const nw = clamp(pinchStartBox.w * scale, 0.16, 0.85);
+          const nh = clamp(pinchStartBox.h * scale, 0.16, 0.85);
+          state.framed.targetBox = {
+            x: clamp(pinchStartBox.cx - nw / 2, 0.02, 0.98 - nw),
+            y: clamp(pinchStartBox.cy - nh / 2, 0.02, 0.98 - nh),
+            w: nw,
+            h: nh,
+            cx: pinchStartBox.cx,
+            cy: pinchStartBox.cy,
+          };
+          state.framed.targetBox.cx = state.framed.targetBox.x + nw / 2;
+          state.framed.targetBox.cy = state.framed.targetBox.y + nh / 2;
+        }
+        return;
+      }
+
+      if (e.touches.length === 1 && dragMode && dragStartNorm) {
+        e.preventDefault();
+        const pt = getFrameNormPoint(e.touches[0].clientX, e.touches[0].clientY);
+
+        if (dragMode === 'move-box' && boxAtStart) {
+          const dx = pt.nx - dragStartNorm.nx;
+          const dy = pt.ny - dragStartNorm.ny;
+          const nx = clamp(boxAtStart.x + dx, 0.02, 0.98 - boxAtStart.w);
+          const ny = clamp(boxAtStart.y + dy, 0.02, 0.98 - boxAtStart.h);
+          state.framed.targetBox = {
+            ...boxAtStart,
+            x: nx,
+            y: ny,
+            cx: nx + boxAtStart.w / 2,
+            cy: ny + boxAtStart.h / 2,
+          };
+        } else if (dragMode === 'draw-box') {
+          const x = Math.min(dragStartNorm.nx, pt.nx);
+          const y = Math.min(dragStartNorm.ny, pt.ny);
+          const w = Math.abs(pt.nx - dragStartNorm.nx);
+          const h = Math.abs(pt.ny - dragStartNorm.ny);
+          if (w > 0.08 && h > 0.08) {
+            const customBox = {
+              x: clamp(x, 0.02, 0.88),
+              y: clamp(y, 0.02, 0.88),
+              w: clamp(w, 0.14, 0.90),
+              h: clamp(h, 0.14, 0.90),
+            };
+            customBox.cx = customBox.x + customBox.w / 2;
+            customBox.cy = customBox.y + customBox.h / 2;
+
+            if (state.framed.scanState === 'GUIANDO' || state.framed.scanState === 'ALINEADO') {
+              state.framed.targetBox = customBox;
+            } else {
+              boxAtStart = customBox;
+            }
+          }
         }
       }
     },
     { passive: false }
   );
 
-  const endPinch = () => {
-    if (pinchStartDist !== null) {
-      pinchStartDist = null;
+  const endTouch = () => {
+    if (pinchMode === 'zoom') {
       persistCameraPrefs();
     }
+    if (dragMode === 'draw-box' && boxAtStart && state.framed.scanState === 'REPOSO') {
+      triggerOneShotScan(boxAtStart);
+    }
+    dragMode = null;
+    dragStartNorm = null;
+    boxAtStart = null;
+    pinchMode = null;
+    pinchStartBox = null;
   };
 
-  els.cameraStage.addEventListener('touchend', endPinch, { passive: true });
-  els.cameraStage.addEventListener('touchcancel', endPinch, { passive: true });
+  els.cameraStage.addEventListener('touchend', endTouch, { passive: true });
+  els.cameraStage.addEventListener('touchcancel', endTouch, { passive: true });
 
   for (const evtName of ['gesturestart', 'gesturechange']) {
     els.cameraStage.addEventListener(
@@ -1481,6 +1736,13 @@ function registerEvents() {
   els.btnZoomOut.addEventListener('click', () => stepZoom(-1));
   els.btnZoomIn.addEventListener('click', () => stepZoom(1));
 
+  els.btnApplyZoom.addEventListener('click', () => {
+    if (state.framed.suggestedZoom > 1) {
+      setZoom(state.framed.suggestedZoom, true);
+      els.btnApplyZoom.hidden = true;
+    }
+  });
+
   els.btnFlipCamera.addEventListener('click', () => {
     invalidateSuggestionIfActive();
     state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
@@ -1488,38 +1750,29 @@ function registerEvents() {
   });
 
   els.btnShutter.addEventListener('click', openEditorWithCapture);
+  els.btnScanScene.addEventListener('click', () => triggerOneShotScan());
+  els.btnDiscardScan.addEventListener('click', () => enterReposoState());
 
-  els.btnScanScene.addEventListener('click', () => {
-    sound.unlock();
-    state.framed.pendingScan = true;
-    els.camInstructionPill.textContent = 'Escaneando escena…';
-  });
+  // Editor tabs & controls
+  els.tabLooks.addEventListener('click', () => setEditorTab('looks'));
+  els.tabAdjust.addEventListener('click', () => setEditorTab('adjust'));
 
-  els.btnDiscardScan.addEventListener('click', () => {
-    resetFramedSuggestion();
-  });
-
-  // Editor events
-  els.editBrightness.addEventListener('input', () => {
-    state.editor.brightness = Number(els.editBrightness.value);
-    els.editBrightnessVal.textContent = String(state.editor.brightness);
-    refreshEditorPreview();
-  });
-
-  els.editContrast.addEventListener('input', () => {
-    state.editor.contrast = Number(els.editContrast.value);
-    els.editContrastVal.textContent = String(state.editor.contrast);
-    refreshEditorPreview();
-  });
-
-  els.editSaturation.addEventListener('input', () => {
-    state.editor.saturation = Number(els.editSaturation.value);
-    els.editSaturationVal.textContent = String(state.editor.saturation);
-    refreshEditorPreview();
-  });
+  const bindAdjustSlider = (inputEl, valEl, key) => {
+    inputEl.addEventListener('input', () => {
+      state.editor[key] = Number(inputEl.value);
+      valEl.textContent = String(state.editor[key]);
+      refreshEditorPreview();
+    });
+  };
+  bindAdjustSlider(els.editExposure, els.editExposureVal, 'exposure');
+  bindAdjustSlider(els.editContrast, els.editContrastVal, 'contrast');
+  bindAdjustSlider(els.editSaturation, els.editSaturationVal, 'saturation');
+  bindAdjustSlider(els.editTemperature, els.editTemperatureVal, 'temperature');
+  bindAdjustSlider(els.editVignette, els.editVignetteVal, 'vignette');
 
   els.btnEditorDelete.addEventListener('click', () => {
     els.editorModal.hidden = true;
+    enterReposoState();
   });
 
   els.btnEditorSave.addEventListener('click', saveEditedPhoto);
@@ -1627,7 +1880,7 @@ function registerEvents() {
     els.installManualHint.hidden = !els.installManualHint.hidden;
   });
 
-  setupPinchZoom();
+  setupStageGestures();
 }
 
 function registerServiceWorker() {
